@@ -14,6 +14,7 @@ class FirmwareWidget;
 class FtpWidget;
 class NetAssistWidget;
 class ProgramDownloadWidget;
+class ScopeWidget;
 class SettingsWidget;
 class IoSource;
 
@@ -44,7 +45,7 @@ private:
     bool isGuardedTab(int index) const;  // 只有固件页要登录。FTP 插在网络后面，固件是页签 3
     void retranslateUi();       // 按当前语言重写窗口标题和页签
     void applyTabVisibility();  // 按设置显示或藏起串口、网络、FTP 页
-    QWidget *pageForLogical(int logical) const;  // 启动页序号对应的页面
+    QWidget *pageForLogical(int logical) const;  // 启动页序号。0–5 原页，6 示波器
     int firstOpenTab() const;   // 固件页以外的第一页，未登录时停在这里
 
 private:
@@ -56,6 +57,7 @@ private:
     SettingsWidget *m_settings_ui = nullptr;  // 设置页：启动页签和日志目录
     FirmwareWidget *m_firmware_ui = nullptr;  // 固件页：拉网站上的固件列表并下载
     ProgramDownloadWidget *m_program_ui = nullptr;  // 程序下载页，独立于串口和固件页
+    ScopeWidget *m_scope_ui = nullptr;  // 示波器页。只画波形，不碰串口和套接字
     int m_returnTab = 0;         // 被挡住时留在这一页
     int m_heldTab = -1;          // 启动登录还没回来时用户点的页，-1 表示没点
     bool m_switching = false;    // 正在自己切页，避免再次进入拦截

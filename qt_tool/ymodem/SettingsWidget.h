@@ -22,11 +22,12 @@ public:
     explicit SettingsWidget(QWidget *parent = nullptr);  // 建界面并恢复上次选项
     ~SettingsWidget() override;                          // 把当前选项写回 QSettings
 
-    int startupTab() const;  // 下次启动要选中的页签，0 串口、1 网络、2 FTP、3 固件、4 程序下载、5 设置
+    int startupTab() const;  // 下次启动要选中的页签，0 串口、1 网络、2 FTP、3 固件、4 程序下载、5 设置、6 示波器
     bool showSerial() const;   // 主窗口是否显示串口页
     bool showNetwork() const;  // 主窗口是否显示网络页
     bool showFtp() const;      // 主窗口是否显示 FTP / TFTP 页
     bool showFirmware() const; // 主窗口是否显示 evlink 固件页
+    bool showScope() const;    // 主窗口是否显示示波器页
 
 signals:
     void tabVisibilityChanged();  // 串口、网络、FTP 页的显示勾选变了
@@ -65,6 +66,7 @@ private:
     QCheckBox *m_showNetwork = nullptr;        // 显示网络页
     QCheckBox *m_showFtp = nullptr;            // 显示 FTP / TFTP 页
     QCheckBox *m_showFirmware = nullptr;       // 显示 evlink 固件页
+    QCheckBox *m_showScope = nullptr;          // 显示示波器页
 };
 
 #endif // SETTINGSWIDGET_H

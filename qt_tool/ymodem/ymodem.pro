@@ -1,4 +1,4 @@
-QT       += core gui serialport network
+QT       += core gui serialport network printsupport
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
@@ -19,7 +19,7 @@ DEFINES += ACSF_DIR=\\\"$$ACSF_ROOT\\\"
 
 # 源码按模块分目录。串口、网络、固件、下载、FTP 各自一份。
 # 两边都用的接收窗口放在 common，避免串口去引用网络目录。
-INCLUDEPATH += $$PWD $$PWD/common $$PWD/serial $$PWD/network $$PWD/firmware $$PWD/download $$PWD/ftp $$PWD/ftp/tftp
+INCLUDEPATH += $$PWD $$PWD/common $$PWD/serial $$PWD/network $$PWD/firmware $$PWD/download $$PWD/ftp $$PWD/ftp/tftp $$PWD/scope $$PWD/third_party/qcustomplot
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
@@ -61,7 +61,10 @@ SOURCES += \
     ftp/TftpClientWorker.cpp \
     ftp/tftp/TftpProtocol.cpp \
     ftp/tftp/TftpServer.cpp \
-    ftp/tftp/TftpClient.cpp
+    ftp/tftp/TftpClient.cpp \
+    scope/ScopeWidget.cpp \
+    scope/ScopeWorker.cpp \
+    third_party/qcustomplot/qcustomplot.cpp
 
 HEADERS += \
     TMX_TOOL.h \
@@ -103,7 +106,11 @@ HEADERS += \
     ftp/TftpClientWorker.h \
     ftp/tftp/TftpProtocol.h \
     ftp/tftp/TftpServer.h \
-    ftp/tftp/TftpClient.h
+    ftp/tftp/TftpClient.h \
+    scope/ScopeWidget.h \
+    scope/ScopeWorker.h \
+    scope/ScopeFrame.h \
+    third_party/qcustomplot/qcustomplot.h
 
 FORMS += \
     tmx_tool.ui

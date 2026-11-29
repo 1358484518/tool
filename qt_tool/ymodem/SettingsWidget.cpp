@@ -39,6 +39,7 @@ SettingsWidget::SettingsWidget(QWidget *parent)
     connect(m_showNetwork, &QCheckBox::toggled, this, onTabBox);
     connect(m_showFtp, &QCheckBox::toggled, this, onTabBox);
     connect(m_showFirmware, &QCheckBox::toggled, this, onTabBox);
+    connect(m_showScope, &QCheckBox::toggled, this, onTabBox);
 }
 
 SettingsWidget::~SettingsWidget()
@@ -70,6 +71,11 @@ bool SettingsWidget::showFtp() const
 bool SettingsWidget::showFirmware() const
 {
     return m_showFirmware->isChecked();
+}
+
+bool SettingsWidget::showScope() const
+{
+    return m_showScope->isChecked();
 }
 
 QString SettingsWidget::logDirectory()
@@ -123,6 +129,7 @@ void SettingsWidget::setupUi()
     m_startupCombo->addItem(QString(), 3);
     m_startupCombo->addItem(QString(), 4);
     m_startupCombo->addItem(QString(), 5);
+    m_startupCombo->addItem(QString(), 6);
     grid->addWidget(m_startupCombo, 0, 1);
 
     m_languageLabel = new QLabel(group);
@@ -160,14 +167,17 @@ void SettingsWidget::setupUi()
     tabsRow->setSpacing(12);
     m_showSerial = new QCheckBox(group);
     m_showNetwork = new QCheckBox(group);
+    m_showScope = new QCheckBox(group);
     m_showFtp = new QCheckBox(group);
     m_showFirmware = new QCheckBox(group);
     m_showSerial->setChecked(false);
     m_showNetwork->setChecked(false);
+    m_showScope->setChecked(true);
     m_showFtp->setChecked(false);
     m_showFirmware->setChecked(false);
     tabsRow->addWidget(m_showSerial);
     tabsRow->addWidget(m_showNetwork);
+    tabsRow->addWidget(m_showScope);
     tabsRow->addWidget(m_showFtp);
     tabsRow->addWidget(m_showFirmware);
     tabsRow->addStretch();
@@ -208,6 +218,7 @@ void SettingsWidget::loadSettings()
     m_showNetwork->setChecked(settings.value(QStringLiteral("showNetwork"), false).toBool());
     m_showFtp->setChecked(settings.value(QStringLiteral("showFtp"), false).toBool());
     m_showFirmware->setChecked(settings.value(QStringLiteral("showFirmware"), false).toBool());
+    m_showScope->setChecked(settings.value(QStringLiteral("showScope"), true).toBool());
     syncStartupCombo();
     const QString language = settings.value(QStringLiteral("language"), QStringLiteral("en")).toString();
     const int langIdx = m_languageCombo->findData(language);
@@ -228,6 +239,7 @@ void SettingsWidget::saveSettings()
     settings.setValue(QStringLiteral("showNetwork"), m_showNetwork->isChecked());
     settings.setValue(QStringLiteral("showFtp"), m_showFtp->isChecked());
     settings.setValue(QStringLiteral("showFirmware"), m_showFirmware->isChecked());
+    settings.setValue(QStringLiteral("showScope"), m_showScope->isChecked());
     settings.endGroup();
 }
 
@@ -243,15 +255,17 @@ void SettingsWidget::syncStartupCombo()
         m_showFirmware->isChecked(),
         true,
         true,
+        m_showScope->isChecked(),
     };
-    for (int i = 0; i < 6; ++i) {
+    const int count = m_startupCombo->count();
+    for (int i = 0; i < count; ++i) {
         if (QStandardItem *item = model->item(i))
             item->setEnabled(enabled[i]);
     }
     const int current = m_startupCombo->currentIndex();
-    if (current >= 0 && current < 6 && enabled[current])
+    if (current >= 0 && current < count && enabled[current])
         return;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < count; ++i) {
         if (enabled[i]) {
             m_startupCombo->setCurrentIndex(i);
             break;
@@ -305,6 +319,7 @@ void SettingsWidget::retranslateUi()
     m_startupCombo->setItemText(3, tr("Firmware"));
     m_startupCombo->setItemText(4, tr("Program Download"));
     m_startupCombo->setItemText(5, tr("Settings"));
+    m_startupCombo->setItemText(6, tr("Scope"));
     m_languageLabel->setText(tr("Language:"));
     m_languageCombo->setItemText(0, tr("English"));
     m_languageCombo->setItemText(1, tr("Chinese"));
@@ -318,6 +333,7 @@ void SettingsWidget::retranslateUi()
     m_tabsLabel->setText(tr("Visible Tabs:"));
     m_showSerial->setText(tr("Serial"));
     m_showNetwork->setText(tr("Network"));
+    m_showScope->setText(tr("Scope"));
     m_showFtp->setText(tr("FTP / TFTP"));
     m_showFirmware->setText(tr("Firmware"));
     m_startupCombo->setCurrentIndex(startup);

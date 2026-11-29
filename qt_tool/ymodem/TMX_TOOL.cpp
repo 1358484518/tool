@@ -5,6 +5,7 @@
 #include "firmware/FirmwareWidget.h"
 #include "download/ProgramDownloadWidget.h"
 #include "SettingsWidget.h"
+#include "scope/ScopeWidget.h"
 
 #include <QCoreApplication>
 #include <QEvent>
@@ -74,6 +75,8 @@ void TMX_TOOL::initUi()
     m_settings_ui = new SettingsWidget(this);
     m_firmware_ui = new FirmwareWidget(this);
     m_program_ui = new ProgramDownloadWidget(this);
+    m_scope_ui = new ScopeWidget(this);
+    m_scope_ui->attach(m_serial_ui->ioSource(), m_net_ui->ioSource());
 
     m_tool_tab = new QTabWidget(this);
     // 页签条拉到整行宽，再按个数把空位均分。形状用系统默认的方形。
@@ -90,7 +93,7 @@ void TMX_TOOL::initUi()
         QTimer::singleShot(0, this, &TMX_TOOL::applyTabVisibility);
     });
     applyTabVisibility();
-    // 启动页序号是固定的：0 串口、1 网络、2 FTP、3 固件、4 程序下载、5 设置。
+    // 启动页序号是固定的：0 串口、1 网络、2 FTP、3 固件、4 程序下载、5 设置、6 示波器。
     // 藏起来的页不在页签栏里。固件页要等登录，未登录时先停在别的页。
     QWidget *startPage = pageForLogical(m_settings_ui->startupTab());
     int startIndex = m_tool_tab->indexOf(startPage);
@@ -124,6 +127,7 @@ QWidget *TMX_TOOL::pageForLogical(int logical) const
     case 3: return m_firmware_ui;
     case 4: return m_program_ui;
     case 5: return m_settings_ui;
+    case 6: return m_scope_ui;
     default: return nullptr;
     }
 }
@@ -149,6 +153,7 @@ void TMX_TOOL::applyTabVisibility()
     } pages[] = {
         {m_serial_ui, m_settings_ui->showSerial()},
         {m_net_ui, m_settings_ui->showNetwork()},
+        {m_scope_ui, m_settings_ui->showScope()},
         {m_ftp_ui, m_settings_ui->showFtp()},
         {m_firmware_ui, m_settings_ui->showFirmware()},
         {m_program_ui, true},
@@ -263,6 +268,7 @@ void TMX_TOOL::retranslateUi()
     setText(m_firmware_ui, tr("Firmware"));
     setText(m_program_ui, tr("Program Download"));
     setText(m_settings_ui, tr("Settings"));
+    setText(m_scope_ui, tr("Scope"));
 }
 
 IoSource *TMX_TOOL::serialIoSource() const
