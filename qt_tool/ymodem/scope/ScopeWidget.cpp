@@ -149,6 +149,7 @@ void ScopeWidget::setupUi()
     connect(m_clearBtn, &QPushButton::clicked, this, &ScopeWidget::resetBuffer);
     connect(m_liveBtn, &QPushButton::clicked, this, [this]() {
         m_follow = true;
+        m_autoY = true;
         publishView();
         updateStatus();
     });
@@ -189,6 +190,11 @@ void ScopeWidget::setupPlot()
             m_plot->xAxis2, QOverload<const QCPRange &>::of(&QCPAxis::setRange));
     connect(m_plot->yAxis, QOverload<const QCPRange &>::of(&QCPAxis::rangeChanged),
             m_plot->yAxis2, QOverload<const QCPRange &>::of(&QCPAxis::setRange));
+    connect(m_plot->yAxis, QOverload<const QCPRange &>::of(&QCPAxis::rangeChanged),
+            this, [this](const QCPRange &) {
+                if (!m_applyingY)
+                    m_autoY = false;
+            });
 
     m_plot->legend->setVisible(true);
     m_plot->legend->setFont(tickFont);
@@ -340,6 +346,8 @@ void ScopeWidget::showFrame(const ScopeFrame &frame)
     // 跟随最新时用线程给出的窗口。拖动中不要把用户正在看的范围盖掉。
     if (frame.follow && m_bandDrag == BandDrag::None)
         applyXRange(frame.viewLower, frame.viewUpper);
+    fitVoltage(m_plot, false);
+    fitVoltage(m_overview, true);
     updateBand();
     updateStatus();
     m_plot->replot(QCustomPlot::rpQueuedReplot);
@@ -366,6 +374,7 @@ void ScopeWidget::publishView()
 void ScopeWidget::resetBuffer()
 {
     m_follow = true;
+    m_autoY = true;
     const double span = qMax(kMinSpan, viewSpan());
     applyXRange(-span, 0.0);
     for (int ch = 0; ch < m_channels.size(); ++ch) {
@@ -580,6 +589,51 @@ void ScopeWidget::updateBand()
 }
 
 
+void ScopeWidget::fitVoltage(QCustomPlot *plot, bool overview)
+{
+    if (!plot || (!overview && !m_autoY))
+        return;
+    double lo = 0;
+    double hi = 0;
+    bool any = false;
+    const int count = plot->graphCount();
+    for (int i = 0; i < count; ++i) {
+        QCPGraph *graph = plot->graph(i);
+        if (!graph || !graph->visible())
+            continue;
+        const auto data = graph->data();
+        if (!data || data->isEmpty())
+            continue;
+        for (auto it = data->constBegin(); it != data->constEnd(); ++it) {
+            const double v = it->value;
+            if (!any || v < lo)
+                lo = v;
+            if (!any || v > hi)
+                hi = v;
+            any = true;
+        }
+    }
+    if (!any) {
+        if (overview || !m_configured)
+            return;
+        const double top = m_fullScale > 0 ? m_fullScale : 1;
+        lo = m_bipolar ? -top : 0;
+        hi = top;
+    }
+    double span = hi - lo;
+    const double floorSpan = m_fullScale > 0 ? m_fullScale * 0.05 : 0.05;
+    if (span < floorSpan) {
+        const double mid = (lo + hi) / 2.0;
+        lo = mid - floorSpan / 2.0;
+        hi = mid + floorSpan / 2.0;
+        span = floorSpan;
+    }
+    const double pad = span * 0.12;
+    m_applyingY = true;
+    plot->yAxis->setRange(lo - pad, hi + pad);
+    m_applyingY = false;
+}
+
 void ScopeWidget::updateStatus()
 {
     if (!m_configured) {
@@ -615,6 +669,7 @@ void ScopeWidget::onSetup(int channels, bool bipolar, float fullScale)
     const double bottom = bipolar ? -top : 0;
     m_plot->yAxis->setRange(bottom, top);
     m_overview->yAxis->setRange(bottom, top);
+    m_autoY = true;
     applyAxisText();
     updateStatus();
 }

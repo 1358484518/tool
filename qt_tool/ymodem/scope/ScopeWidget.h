@@ -76,6 +76,7 @@ private:
     BandDrag bandHit(const QPoint &pos) const;
     void updateOverviewCursor(const QPoint &pos);
     void updateBand();
+    void fitVoltage(QCustomPlot *plot, bool overview);
     void onSetup(int channels, bool bipolar, float fullScale);
     void applyAxisText();
     void updateStatus();
@@ -111,6 +112,8 @@ private:
     float m_fullScale = 1;
     bool m_configured = false;
     bool m_bipolar = true;
+    bool m_autoY = true;
+    bool m_applyingY = false;
     bool m_running = true;
     bool m_follow = true;
     bool m_syncing = false;

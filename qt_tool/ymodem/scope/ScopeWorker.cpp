@@ -1,6 +1,7 @@
 #include "ScopeWorker.h"
 #include "common/ProtocolUtils.h"
 
+#include <QDebug>
 #include <QTimer>
 
 #include <algorithm>
@@ -199,6 +200,15 @@ bool ScopeWorker::takeSetup(const QByteArray &body)
     m_configured = m_dtSec > 0;
     resetWave();
     ensureBuckets();
+#if 0
+    /* 核对设置帧时再打开。每帧都打印会拖住接收线程。 */
+    qDebug().noquote() << QStringLiteral("示波器设置 通道=%1 位数=%2 编码=%3 间隔=%4ns 幅度=%5V")
+                              .arg(channels)
+                              .arg(bits)
+                              .arg(m_bipolar ? QStringLiteral("有符号") : QStringLiteral("无符号"))
+                              .arg(dtNs)
+                              .arg(double(full), 0, 'f', 3);
+#endif
     emit setupReady(channels, m_bipolar, full > 0 ? full : 1);
     return m_configured;
 }
@@ -221,6 +231,12 @@ bool ScopeWorker::takeData(const QByteArray &body)
     const char *p = body.constData() + 8;
     const double denomBi = std::ldexp(1.0, m_bits - 1);
     const double denomUni = std::ldexp(1.0, m_bits) - 1.0;
+#if 0
+    /* 核对原始计数时把 0 改成 1。统计只为打印，关掉后热路径不再分配字符串。 */
+    QVector<double> firstRaw(channels, 0);
+    QVector<double> minRaw(channels, 0);
+    QVector<double> maxRaw(channels, 0);
+#endif
     for (int s = 0; s < samples; ++s) {
         for (int ch = 0; ch < channels; ++ch) {
             double raw = 0;
@@ -231,12 +247,34 @@ bool ScopeWorker::takeData(const QByteArray &body)
                 raw = m_bipolar ? double(qint32(u)) : double(u);
             }
             p += width;
+#if 0
+            if (s == 0) {
+                firstRaw[ch] = raw;
+                minRaw[ch] = raw;
+                maxRaw[ch] = raw;
+            } else {
+                minRaw[ch] = std::min(minRaw[ch], raw);
+                maxRaw[ch] = std::max(maxRaw[ch], raw);
+            }
+#endif
             const double scale = m_bipolar ? denomBi : denomUni;
             const float voltage = float(raw / scale * m_channels[ch].amplitude);
             pushVoltage(ch, voltage);
         }
         ++m_sampleIndex;
     }
+#if 0
+    /* 示波器仍画电压。这里把原始计数打到应用程序输出，用来核对换算。 */
+    QString line = QStringLiteral("示波器原始 seq=%1 点数=%2").arg(seq).arg(samples);
+    for (int ch = 0; ch < channels; ++ch) {
+        line += QStringLiteral(" 通道%1=%2[%3,%4]")
+                    .arg(ch)
+                    .arg(firstRaw[ch], 0, 'f', 0)
+                    .arg(minRaw[ch], 0, 'f', 0)
+                    .arg(maxRaw[ch], 0, 'f', 0);
+    }
+    qDebug().noquote() << line;
+#endif
     m_dirty = true;
     return true;
 }
