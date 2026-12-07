@@ -1,5 +1,7 @@
 #include "NetAssistWidget.h"
 #include "FastTextView.h"
+#include "ModbusSlave.h"
+#include "ModbusSlavePanel.h"
 #include "NetworkWorker.h"
 #include "SettingsWidget.h"
 #include "common/ProtocolUtils.h"
@@ -27,6 +29,7 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -50,6 +53,18 @@ const char kBtnOrange[] =
     "QPushButton:disabled { background-color: #FFCC80; color: white; }";
 const char kEditBorder[] =
     "QPlainTextEdit { background-color: #ffffff; color: #000000; border: 1px solid #c0c0c0; }";
+const char kSendTabStyle[] =
+    "QTabWidget::pane { border: 1px solid #90CAF9; background: #ffffff; }"
+    "QTabBar::tab {"
+    "  background: #f5f5f5; color: #424242;"
+    "  border: 1px solid #e0e0e0; border-bottom: none;"
+    "  padding: 3px 12px; margin-right: 2px;"
+    "}"
+    "QTabBar::tab:selected {"
+    "  background: #2196F3; color: white;"
+    "  border: 1px solid #2196F3; border-bottom: none;"
+    "}"
+    "QTabBar::tab:hover:!selected { background: #E3F2FD; color: #1565C0; }";
 
 QFrame *makeHLine(QWidget *parent)
 {
@@ -68,6 +83,16 @@ NetAssistWidget::NetAssistWidget(QWidget *parent)
     initUi();
     initConnect();
     initNetWork();
+    m_modbus = new ModbusSession(ModbusParser::Mode::Tcp, this);
+    m_modbus->bind(m_netWorker);
+    connect(m_modbusPanel, &ModbusSlavePanel::configChanged, this, &NetAssistWidget::updateModbusLink);
+    connect(m_modbus, &ModbusSession::replyReady, this, &NetAssistWidget::onModbusReply);
+    connect(m_modbus, &ModbusSession::masterReady, this, &NetAssistWidget::onMasterFrame);
+    connect(m_modbus, &ModbusSession::masterDone, this, [this](bool, bool, const QString &, int, const QVector<quint16> &) {
+        m_quietModbusRx = false;
+    });
+    connect(m_modbus, &ModbusSession::slaveWritten, m_modbusPanel, &ModbusSlavePanel::applyWritten);
+    m_masterPanel->setSession(m_modbus);
     loadSettings();
 }
 
@@ -115,15 +140,17 @@ void NetAssistWidget::initUi()
     m_editRecv->setStyleSheet(QString::fromLatin1(kEditBorder));
     leftLayout->addWidget(m_editRecv, 2);
 
-    auto *sendPanel = new QFrame(leftPanel);
-    sendPanel->setFrameShape(QFrame::StyledPanel);
-    sendPanel->setFrameShadow(QFrame::Plain);
-    sendPanel->setMinimumHeight(180);
-    auto *sendLayout = new QHBoxLayout(sendPanel);
+    m_sendTab = new QTabWidget(leftPanel);
+    m_sendTab->setMinimumHeight(360);
+    m_sendTab->setStyleSheet(QString::fromLatin1(kSendTabStyle));
+    m_sendTab->tabBar()->setDrawBase(false);
+    m_sendTab->tabBar()->setElideMode(Qt::ElideNone);
+    auto *sendPage = new QWidget(m_sendTab);
+    auto *sendLayout = new QHBoxLayout(sendPage);
     sendLayout->setSpacing(4);
     sendLayout->setContentsMargins(4, 4, 4, 4);
 
-    m_editSend = new QPlainTextEdit(sendPanel);
+    m_editSend = new QPlainTextEdit(sendPage);
     m_editSend->setFont(QFont(QStringLiteral("Consolas"), 10));
     m_editSend->setPlaceholderText(tr("Enter data to send... (Ctrl+Enter to send)"));
     m_editSend->setStyleSheet(QString::fromLatin1(kEditBorder));
@@ -131,17 +158,22 @@ void NetAssistWidget::initUi()
 
     auto *sendBtnCol = new QVBoxLayout();
     sendBtnCol->setSpacing(4);
-    m_btnSend = new QPushButton(tr("Send"), sendPanel);
+    m_btnSend = new QPushButton(tr("Send"), sendPage);
     m_btnSend->setMinimumWidth(70);
     m_btnSend->setEnabled(false);
     m_btnSend->setStyleSheet(QString::fromLatin1(kBtnBlue));
     sendBtnCol->addWidget(m_btnSend);
-    m_btnClearSend = new QPushButton(tr("Clear"), sendPanel);
+    m_btnClearSend = new QPushButton(tr("Clear"), sendPage);
     m_btnClearSend->setMinimumWidth(70);
     sendBtnCol->addWidget(m_btnClearSend);
     sendBtnCol->addStretch();
     sendLayout->addLayout(sendBtnCol);
-    leftLayout->addWidget(sendPanel, 1);
+    m_sendTab->addTab(sendPage, tr("Send"));
+    m_modbusPanel = new ModbusSlavePanel(m_sendTab);
+    m_sendTab->addTab(m_modbusPanel, tr("Modbus Slave"));
+    m_masterPanel = new ModbusMasterPanel(m_sendTab);
+    m_sendTab->addTab(m_masterPanel, tr("Modbus Master"));
+    leftLayout->addWidget(m_sendTab, 1);
     mainLayout->addWidget(leftPanel, 5);
 
     // ========== 右侧设置栏 ==========
@@ -338,6 +370,11 @@ void NetAssistWidget::retranslateUi()
     m_editSend->setPlaceholderText(tr("Enter data to send... (Ctrl+Enter to send)"));
     m_btnSend->setText(tr("Send"));
     m_btnClearSend->setText(tr("Clear"));
+    if (m_sendTab) {
+        m_sendTab->setTabText(0, tr("Send"));
+        m_sendTab->setTabText(1, tr("Modbus Slave"));
+        m_sendTab->setTabText(2, tr("Modbus Master"));
+    }
     m_groupConnection->setTitle(tr("Connection"));
     m_protocolLabel->setText(tr("Protocol:"));
     m_cmbProtocol->setItemText(0, tr("TCP Server"));
@@ -382,6 +419,7 @@ void NetAssistWidget::retranslateUi()
         setStatus(m_statusEnglish, m_statusColor);
     if (!m_clientEnglish.isEmpty())
         showClientText(m_clientEnglish, m_clientNumber);
+    updateProtocolDependentUi();
 }
 
 void NetAssistWidget::initConnect()
@@ -407,15 +445,7 @@ void NetAssistWidget::initConnect()
     auto *sendShortcutPad = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")), m_editSend);
     connect(sendShortcutPad, &QShortcut::activated, this, &NetAssistWidget::onSendClicked);
 
-    // 可选：输入框失焦自动提交
-    connect(m_cmbRemoteAddr->lineEdit(), &QLineEdit::editingFinished, this, [this]{
-        if (!commitCurrentHost()) {
-            // 校验失败自定义提示，比如：
-            m_cmbRemoteAddr->lineEdit()->setStyleSheet("border:1px solid red;");
-        } else {
-            m_cmbRemoteAddr->lineEdit()->setStyleSheet(""); // 校验通过恢复样式
-        }
-    });
+    bindRemoteEditor();
 
     // 复选框状态自动同步
     connect(m_checkHexRecv, &QCheckBox::toggled, m_editRecv, &FastTextView::setHexDisplay);
@@ -472,6 +502,23 @@ void NetAssistWidget::updateProtocolDependentUi()
     m_checkBroadcastSend->setEnabled(canBroadcast);
     if (!canBroadcast)
         m_checkBroadcastSend->setChecked(false);
+    // 服务端远程框只放当前连着的客户端，客户端和 UDP 继续用可编辑的历史地址。
+    if (proto == NetProtocol::TcpServer && !m_serverRemoteOnly) {
+        rememberManualRemotes();
+        m_cmbRemoteAddr->clear();
+        m_cmbRemoteAddr->setEditable(false);
+        m_serverRemoteOnly = true;
+    } else if (proto != NetProtocol::TcpServer && m_serverRemoteOnly) {
+        m_cmbRemoteAddr->setEditable(true);
+        bindRemoteEditor();
+        restoreManualRemotes();
+        m_serverRemoteOnly = false;
+    }
+    if (m_serverRemoteOnly)
+        m_cmbRemoteAddr->setToolTip(tr("Connected clients"));
+    else
+        m_cmbRemoteAddr->setToolTip(tr("127.0.0.1:80, www.example.com:443, https://www.example.com"));
+    updateModbusLink();
 }
 
 void NetAssistWidget::onOpenToggled(bool checked)
@@ -515,6 +562,9 @@ void NetAssistWidget::onOpenToggled(bool checked)
         applyOpenButtonStyle(false);
         showClientText(QStringLiteral("Clients: %1"), 0);
         m_manualTcpDisconnect = true;
+        // 关掉监听时套接字信号被挡住，这里直接清空，避免已断开的客户端还留在远程框。
+        if (m_cmbProtocol->currentData().value<NetProtocol>() == NetProtocol::TcpServer)
+            m_cmbRemoteAddr->clear();
         emit sigCloseNetwork();
         updateProtocolDependentUi();
     }
@@ -635,8 +685,29 @@ void NetAssistWidget::onConnectAddrChange(QString ip, quint16 port)
 
 void NetAssistWidget::onIoData(const IoPacket &packet)
 {
-    slotRecvData(packet.data, packet.peer, packet.port);
+    if (!m_quietModbusRx)
+        slotRecvData(packet.data, packet.peer, packet.port);
     emit ioDataReceived(packet);
+}
+
+void NetAssistWidget::onMasterFrame(const QByteArray &adu, bool showLog)
+{
+    m_quietModbusRx = !showLog;
+    if (!modbusLinkReady() || adu.isEmpty())
+        return;
+    emit sigSendData(adu, QString(), 0);
+    m_sendBytes += static_cast<quint64>(adu.size());
+    updateCountLabel();
+    if (!showLog)
+        return;
+    QString stamp = QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs());
+    if (!m_editRecv->isEmpty())
+        stamp.prepend(QLatin1Char('\n'));
+    m_editRecv->addTimestamp(stamp);
+    m_editRecv->addText(QStringLiteral("[TX] "));
+    m_editRecv->addData(adu);
+    if (m_scrollToBottom->isChecked())
+        m_editRecv->scrollToBottom();
 }
 
 void NetAssistWidget::slotRecvData(QByteArray data, QString fromIp, quint16 fromPort)
@@ -654,10 +725,19 @@ void NetAssistWidget::slotClientConnected(QString ip, quint16 port)
 void NetAssistWidget::slotClientDisconnected(QString ip, quint16 port)
 {
     appendLog(tr("[Disconnect] %1:%2").arg(ip).arg(port), Qt::darkGray);
+    if (m_cmbProtocol->currentData().value<NetProtocol>() != NetProtocol::TcpServer)
+        return;
+    RemoteHost host;
+    host.address = QHostAddress(ip);
+    host.host = ip;
+    host.port = port;
+    removeHostAddr(host);
 }
 
 void NetAssistWidget::slotTcpConnected()
 {
+    m_tcpLinkUp = true;
+    updateModbusLink();
     appendLog(tr("TCP connected"), Qt::darkGreen);
     setStatus(QStringLiteral("Connected"), QStringLiteral("#4CAF50"));
     setConnectLatched(true);
@@ -666,6 +746,8 @@ void NetAssistWidget::slotTcpConnected()
 
 void NetAssistWidget::slotTcpDisconnected()
 {
+    m_tcpLinkUp = false;
+    updateModbusLink();
     appendLog(tr("TCP disconnected"), Qt::darkGray);
     if (m_manualTcpDisconnect) {
         setStatus(QStringLiteral("Disconnected"), QStringLiteral("#f44336"));
@@ -679,7 +761,8 @@ void NetAssistWidget::slotTcpDisconnected()
 
 void NetAssistWidget::slotError(QString errStr)
 {
-    appendLog(tr("[Error] %1").arg(errStr), Qt::red);
+    const QString text = phrase(errStr);
+    appendLog(tr("[Error] %1").arg(text), Qt::red);
     setStatus(errStr, QStringLiteral("#f44336"));
 }
 
@@ -700,7 +783,9 @@ void NetAssistWidget::slotStateText(QString text)
 
 void NetAssistWidget::slotClientCount(int count)
 {
+    m_tcpServerClients = count;
     showClientText(QStringLiteral("Clients: %1"), count);
+    updateModbusLink();
 }
 
 QString NetAssistWidget::dataToText(const QByteArray &data)
@@ -753,6 +838,7 @@ QString NetAssistWidget::phrase(const QString &english) const
     if (english == QLatin1String("Log saved")) return tr("Log saved");
     if (english == QLatin1String("Select a valid remote address")) return tr("Select a valid remote address");
     if (english == QLatin1String("Connected")) return tr("Connected");
+    if (english == QLatin1String("Port error")) return tr("Port error");
     if (english == QLatin1String("Reconnecting...")) return tr("Reconnecting...");
     if (english == QLatin1String("UDP Listening")) return tr("UDP Listening");
     if (english == QLatin1String("TCP Server Listening")) return tr("TCP Server Listening");
@@ -879,6 +965,55 @@ bool NetAssistWidget::addHostAddr(const RemoteHost &host)
     return true;
 }
 
+void NetAssistWidget::removeHostAddr(const RemoteHost &host)
+{
+    if (!m_cmbRemoteAddr)
+        return;
+    for (int i = m_cmbRemoteAddr->count() - 1; i >= 0; --i) {
+        if (m_cmbRemoteAddr->itemData(i).value<RemoteHost>() == host)
+            m_cmbRemoteAddr->removeItem(i);
+    }
+}
+
+void NetAssistWidget::rememberManualRemotes()
+{
+    m_manualRemotes.clear();
+    if (!m_cmbRemoteAddr)
+        return;
+    for (int i = 0; i < m_cmbRemoteAddr->count(); ++i)
+        m_manualRemotes.append(m_cmbRemoteAddr->itemData(i).value<RemoteHost>());
+}
+
+void NetAssistWidget::restoreManualRemotes()
+{
+    if (!m_cmbRemoteAddr)
+        return;
+    m_cmbRemoteAddr->clear();
+    for (const RemoteHost &host : m_manualRemotes)
+        addHostAddr(host);
+    if (m_cmbRemoteAddr->count() > 0)
+        m_cmbRemoteAddr->setCurrentIndex(0);
+}
+
+void NetAssistWidget::bindRemoteEditor()
+{
+    if (!m_cmbRemoteAddr || !m_cmbRemoteAddr->lineEdit())
+        return;
+    m_cmbRemoteAddr->lineEdit()->setPlaceholderText(tr("host:port"));
+    connect(m_cmbRemoteAddr->lineEdit(), &QLineEdit::editingFinished,
+            this, &NetAssistWidget::onRemoteEditFinished, Qt::UniqueConnection);
+}
+
+void NetAssistWidget::onRemoteEditFinished()
+{
+    if (!m_cmbRemoteAddr || !m_cmbRemoteAddr->isEditable() || !m_cmbRemoteAddr->lineEdit())
+        return;
+    if (!commitCurrentHost())
+        m_cmbRemoteAddr->lineEdit()->setStyleSheet(QStringLiteral("border:1px solid red;"));
+    else
+        m_cmbRemoteAddr->lineEdit()->setStyleSheet(QString());
+}
+
 bool NetAssistWidget::commitCurrentHost()
 {
     const QString input = m_cmbRemoteAddr->currentText().trimmed();
@@ -940,6 +1075,10 @@ void NetAssistWidget::loadSettings()
     m_checkAppendCRLF->setChecked(settings.value(QStringLiteral("crlf"), false).toBool());
     m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), false).toBool());
     m_editSend->setPlainText(settings.value(QStringLiteral("sendText")).toString());
+    if (m_modbusPanel)
+        m_modbusPanel->load(settings);
+    if (m_masterPanel)
+        m_masterPanel->load(settings);
     settings.endGroup();
     updateProtocolDependentUi();
 }
@@ -962,7 +1101,64 @@ void NetAssistWidget::saveSettings()
     settings.setValue(QStringLiteral("crlf"), m_checkAppendCRLF->isChecked());
     settings.setValue(QStringLiteral("autoSave"), m_autoSaveCheck->isChecked());
     settings.setValue(QStringLiteral("sendText"), m_editSend->toPlainText());
+    if (m_modbusPanel)
+        m_modbusPanel->save(settings);
+    if (m_masterPanel)
+        m_masterPanel->save(settings);
     settings.endGroup();
+}
+
+void NetAssistWidget::syncModbus()
+{
+    if (!m_modbus || !m_modbusPanel)
+        return;
+    m_modbus->setEnabled(m_modbusPanel->enabled());
+    m_modbus->setUnitId(m_modbusPanel->unitId());
+    m_modbus->setReplyDelayMs(m_modbusPanel->delayMs());
+    m_modbus->setRegisters(m_modbusPanel->registers());
+}
+
+bool NetAssistWidget::modbusLinkReady() const
+{
+    if (!m_cmbProtocol)
+        return false;
+    const NetProtocol proto = m_cmbProtocol->currentData().value<NetProtocol>();
+    if (proto == NetProtocol::TcpClient)
+        return m_tcpLinkUp;
+    if (proto == NetProtocol::TcpServer)
+        return m_tcpServerClients > 0;
+    return false;
+}
+
+void NetAssistWidget::updateModbusLink()
+{
+    syncModbus();
+    if (!m_modbus || !m_cmbProtocol)
+        return;
+    const bool ready = modbusLinkReady();
+    const NetProtocol proto = m_cmbProtocol->currentData().value<NetProtocol>();
+    const QString hint = proto == NetProtocol::TcpServer ? tr("Wait for a client") : tr("Connect first");
+    m_modbus->setLinkOpen(ready);
+    if (m_masterPanel)
+        m_masterPanel->setLinkReady(ready, hint);
+}
+
+void NetAssistWidget::onModbusReply(const QByteArray &adu)
+{
+    if (!modbusLinkReady() || adu.isEmpty())
+        return;
+    emit sigSendData(adu, QString(), 0);
+    m_sendBytes += static_cast<quint64>(adu.size());
+    updateCountLabel();
+    // 回复固定标成发送，不跟着“显示发送”开关走。请求本身仍走原来的接收记录。
+    QString stamp = QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs());
+    if (!m_editRecv->isEmpty())
+        stamp.prepend(QLatin1Char('\n'));
+    m_editRecv->addTimestamp(stamp);
+    m_editRecv->addText(QStringLiteral("[TX] "));
+    m_editRecv->addData(adu);
+    if (m_scrollToBottom->isChecked())
+        m_editRecv->scrollToBottom();
 }
 
 void NetAssistWidget::setAutoSaveEnabled(bool enabled)

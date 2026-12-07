@@ -2,6 +2,8 @@
 #define FIRMWAREWIDGET_H
 
 #include <QAbstractTableModel>
+#include <QJsonArray>
+#include <QVector>
 #include <QWidget>
 
 class FileHashWidget;
@@ -100,7 +102,8 @@ private:
     void startLogin();          // POST /login
     void startList();           // GET /firmwares 的当前页
     void startCertificates();   // GET /signing-certificates/valid
-    void startUpload(FirmwareUploadDialog *dialog);  // 按上传框里的内容 POST /firmwares
+    void startUpload(FirmwareUploadDialog *dialog);  // 读出上传框里的文件，排成队列后传第一个
+    void postNextUpload();                           // POST 队列里的下一个 /firmwares
     void startDelete(int id, const QString &name);   // DELETE /firmwares/{id}
     void onReplyFinished();     // 登录、列表、证书或上传返回后接着走
     void applyCertificates(const QByteArray &body);  // 把证书名单填进还开着的上传框
@@ -148,7 +151,17 @@ private:
     bool m_loginForUpload = false;        // 这次登录是为了上传，成功后不要去拉列表
     enum class ReplyKind { List, Certificates, Upload, Delete };
     ReplyKind m_replyKind = ReplyKind::List;  // 非登录请求回来时按哪一种处理
-    QString m_uploadFileName;             // 这次正在上传的文件名，成功后写到状态栏
+    QString m_uploadFileName;             // 这次正在上传的文件名，成功或失败时写到状态栏
+    /** 一次上传框里排队的文件。证书和型号整批相同，一个文件一次请求。 */
+    struct PendingUpload
+    {
+        QString path;
+        QString version;
+        QString certId;
+        QJsonArray models;
+    };
+    QVector<PendingUpload> m_uploadQueue;  // 还没传的文件，传完一个就去掉
+    int m_uploadTotal = 0;                 // 这一批一共几个，队列缩短后仍用来显示 2/3
     int m_page = 1;                       // 正在看的页码，从 1 开始，第 1 页是最新的
     int m_pages = 1;                      // 接口返回的总页数
     int m_total = 0;                      // 接口返回的固件总数

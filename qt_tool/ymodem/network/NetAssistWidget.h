@@ -3,6 +3,7 @@
 
 #include <QWidget>
 #include <QColor>
+#include <QVector>
 #include "NetCommon.h"
 #include "common/IoData.h"
 #include "QThread"
@@ -17,7 +18,12 @@ class QFile;
 class QLabel;
 class QTimer;
 class FastTextView;
+class ModbusSession;
+class ModbusMasterPanel;
+class ModbusSlavePanel;
 class NetworkWorker;
+class QTabWidget;
+class QByteArray;
 
 /**
  * 网络页。套接字都在 m_netWorker 所在线程，主窗口不碰连接。
@@ -60,7 +66,8 @@ private slots:
     void onAutoSendToggled(bool checked);           // 定时发送开关
     void onAutoSendIntervalChanged(int ms);         // 改定时发送间隔
     void onSendClicked();                           // 按 HEX/CRC/换行选项组包后发出
-    void onConnectAddrChange(QString ip, quint16 port);  // UDP 发现对端时写入下拉框
+    void onConnectAddrChange(QString ip, quint16 port);  // 服务端新客户端或 UDP 对端写入远程框
+    void onRemoteEditFinished();                // 客户端/UDP 远程框失焦后解析并收下这个地址
 
 protected:
     void changeEvent(QEvent *event) override;       // 语言切换时刷新本页文字
@@ -85,6 +92,10 @@ private:
     void setAutoSaveEnabled(bool enabled);          // 打开或关掉接收内容自动追加
     bool openAutoSave();                            // 按当前日志目录打开追加文件，失败则取消勾选
     void appendAutoSave(const QByteArray &bytes);   // 把刚写入接收窗口的字节追加进文件
+    void syncModbus();                              // 把面板上的从站参数交给会话
+    void updateModbusLink();                        // TCP 客户端已连接，或服务端已有客户端时才允许收发
+    void onModbusReply(const QByteArray &adu);      // 从当前 TCP 连接发出回复
+    void onMasterFrame(const QByteArray &adu, bool showLog);  // 发出主站请求。定时读不写入接收窗口
 
     QLabel *m_protocolLabel = nullptr;   // 协议
     QLabel *m_addressLabel = nullptr;    // 本机地址
@@ -104,6 +115,10 @@ private:
 
     bool hasHostInCombo(const RemoteHost &host);    // 对端下拉里是否已有这个地址
     bool addHostAddr(const RemoteHost &host);       // 加入对端下拉，已存在则返回 false
+    void removeHostAddr(const RemoteHost &host);    // 从远程框去掉这个地址
+    void rememberManualRemotes();                   // 切到服务端前记下客户端/UDP 的远程地址
+    void restoreManualRemotes();                    // 离开服务端后把记下的远程地址填回去
+    void bindRemoteEditor();                        // 可编辑远程框失焦时收下当前输入
     bool commitCurrentHost();                       // 把编辑框当前内容解析后写入下拉
     bool currentRemote(QString *ip, quint16 *port); // 取出当前要对端的 IP 和端口
 
@@ -114,7 +129,9 @@ private:
     QPushButton *m_btnOpen;
 //    QComboBox   *m_cmbRemoteIp;
 //    QSpinBox    *m_spinRemotePort;
-    QComboBox   *m_cmbRemoteAddr;  // 对端，可填 IP、域名、host:port
+    QComboBox   *m_cmbRemoteAddr;  // 客户端/UDP 可填地址；服务端只列已连接客户端
+    QVector<RemoteHost> m_manualRemotes;  // 客户端和 UDP 的远程地址，服务端列表不用它
+    bool m_serverRemoteOnly = false;      // 当前远程框是否处在只显示已连接客户端的模式
 
     QPushButton *m_btnConnect;
 
@@ -152,6 +169,14 @@ private:
     QPushButton  *m_btnResetCount;
     QLabel       *m_labelSendCount;
     QPlainTextEdit *m_editSend;
+    QTabWidget *m_sendTab = nullptr;             // 发送、从站、主站
+    ModbusSlavePanel *m_modbusPanel = nullptr;   // Modbus TCP 从站
+    ModbusMasterPanel *m_masterPanel = nullptr;  // Modbus TCP 主站
+    ModbusSession *m_modbus = nullptr;           // 挂在网络 IoSource 上的 TCP 从站
+    bool m_tcpLinkUp = false;                    // TCP 客户端当前是否已连上
+    int m_tcpServerClients = 0;                  // TCP 服务端当前连着的客户端数
+    bool modbusLinkReady() const;                // 客户端已连上，或服务端至少有一个客户端
+    bool m_quietModbusRx = false;                // 定时读期间不把应答写进接收窗口
 
     QLabel *m_labelStatus;
     QLabel *m_labelClientCount;

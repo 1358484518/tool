@@ -1,5 +1,7 @@
 #include "SerialAssistant.h"
 #include "FastTextView.h"
+#include "ModbusSlave.h"
+#include "ModbusSlavePanel.h"
 #include "SerialManager.h"
 #include "SettingsWidget.h"
 #include "common/ProtocolUtils.h"
@@ -32,6 +34,19 @@ namespace {
 
 constexpr int kMinBaudRate = 50;        // 自定义波特率下限
 constexpr int kMaxBaudRate = 12000000;  // 自定义波特率上限，再大的数多半不是串口速率
+
+const char kSendTabStyle[] =
+    "QTabWidget::pane { border: 1px solid #90CAF9; background: #ffffff; }"
+    "QTabBar::tab {"
+    "  background: #f5f5f5; color: #424242;"
+    "  border: 1px solid #e0e0e0; border-bottom: none;"
+    "  padding: 3px 12px; margin-right: 2px;"
+    "}"
+    "QTabBar::tab:selected {"
+    "  background: #2196F3; color: white;"
+    "  border: 1px solid #2196F3; border-bottom: none;"
+    "}"
+    "QTabBar::tab:hover:!selected { background: #E3F2FD; color: #1565C0; }";
 
 const QList<int> &builtinBaudRates()  // 固定波特率，按数值从小到大
 {
@@ -78,6 +93,17 @@ SerialAssistant::SerialAssistant(QWidget *parent)
     setWindowTitle(tr("Serial Debug Assistant"));
     loadSettings();
     startSerialBackend();
+    m_modbus = new ModbusSession(ModbusParser::Mode::Rtu, this);
+    m_modbus->bind(m_serial);
+    connect(m_modbusPanel, &ModbusSlavePanel::configChanged, this, &SerialAssistant::syncModbus);
+    connect(m_modbus, &ModbusSession::replyReady, this, &SerialAssistant::onModbusReply);
+    connect(m_modbus, &ModbusSession::masterReady, this, &SerialAssistant::onMasterFrame);
+    connect(m_modbus, &ModbusSession::masterDone, this, [this](bool, bool, const QString &, int, const QVector<quint16> &) {
+        m_quietModbusRx = false;
+    });
+    connect(m_modbus, &ModbusSession::slaveWritten, m_modbusPanel, &ModbusSlavePanel::applyWritten);
+    m_masterPanel->setSession(m_modbus);
+    syncModbus();
 }
 
 SerialAssistant::~SerialAssistant()
@@ -283,8 +309,10 @@ void SerialAssistant::setupUi()
 
     // Send Tab Widget (1/3 height)
     m_sendTab = new QTabWidget(m_leftPanel);
-    m_sendTab->setMinimumHeight(220);
-    m_sendTab->setStyleSheet("QTabWidget::pane { border: 1px solid #c0c0c0; }");
+    m_sendTab->setMinimumHeight(360);
+    m_sendTab->setStyleSheet(QString::fromLatin1(kSendTabStyle));
+    m_sendTab->tabBar()->setDrawBase(false);
+    m_sendTab->tabBar()->setElideMode(Qt::ElideNone);
 
     // Tab 1: Single Send
     m_singleSendPage = new QWidget(m_sendTab);
@@ -355,6 +383,8 @@ void SerialAssistant::setupUi()
     m_multiSendTable->setColumnCount(4);
     m_multiSendTable->setRowCount(0);
     m_multiSendTable->setHorizontalHeaderLabels({QString(), tr("No."), tr("Command"), tr("Note")});
+    if (QTableWidgetItem *noHeader = m_multiSendTable->horizontalHeaderItem(1))
+        noHeader->setToolTip(tr("Double-click the number to send this row"));
     m_multiSendTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     m_multiSendTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_multiSendTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -366,6 +396,15 @@ void SerialAssistant::setupUi()
     multiLayout->addWidget(m_multiSendTable, 1);
 
     m_sendTab->addTab(m_multiSendPage, tr("Multi Send"));
+
+    m_modbusPage = new QWidget(m_sendTab);
+    auto *modbusLayout = new QVBoxLayout(m_modbusPage);
+    modbusLayout->setContentsMargins(0, 0, 0, 0);
+    m_modbusPanel = new ModbusSlavePanel(m_modbusPage);
+    modbusLayout->addWidget(m_modbusPanel);
+    m_sendTab->addTab(m_modbusPage, tr("Modbus Slave"));
+    m_masterPanel = new ModbusMasterPanel(m_sendTab);
+    m_sendTab->addTab(m_masterPanel, tr("Modbus Master"));
     leftLayout->addWidget(m_sendTab, 1);
     m_mainLayout->addWidget(m_leftPanel, 5);
 
@@ -650,7 +689,16 @@ void SerialAssistant::retranslateUi()
     m_multiSendIntervalSpin->setSuffix(tr("ms"));
     m_multiSendBtn->setText(tr("Send"));
     m_multiSendTable->setHorizontalHeaderLabels({QString(), tr("No."), tr("Command"), tr("Note")});
+    const QString noTip = tr("Double-click the number to send this row");
+    if (QTableWidgetItem *noHeader = m_multiSendTable->horizontalHeaderItem(1))
+        noHeader->setToolTip(noTip);
+    for (int i = 0; i < m_multiSendTable->rowCount(); ++i) {
+        if (QTableWidgetItem *no = m_multiSendTable->item(i, 1))
+            no->setToolTip(noTip);
+    }
     m_sendTab->setTabText(1, tr("Multi Send"));
+    m_sendTab->setTabText(2, tr("Modbus Slave"));
+    m_sendTab->setTabText(3, tr("Modbus Master"));
 
     m_portGroup->setTitle(tr("Port Config"));
     m_portLabel->setText(tr("Port:"));
@@ -768,6 +816,7 @@ void SerialAssistant::onBaudIndexChanged(int index)
     if (!baudFromText(m_baudCombo->itemText(index), &baud))
         return;
     m_lastValidBaud = baud;
+    syncModbus();
 }
 
 void SerialAssistant::commitBaudEdit()
@@ -950,12 +999,81 @@ void SerialAssistant::setConnectionState(bool connected)
         m_rtsCheck->setChecked(false);
         if (m_autoSendTimer->isActive()) m_autoSendCheck->setChecked(false);
     }
+    syncModbus();
+}
+
+void SerialAssistant::syncModbus()
+{
+    if (!m_modbus || !m_modbusPanel)
+        return;
+    m_modbus->setEnabled(m_modbusPanel->enabled());
+    m_modbus->setUnitId(m_modbusPanel->unitId());
+    m_modbus->setReplyDelayMs(m_modbusPanel->delayMs());
+    m_modbus->setRegisters(m_modbusPanel->registers());
+    m_modbus->setIdleMs(modbusIdleMs());
+    m_modbus->setLinkOpen(m_isConnected);
+    if (m_masterPanel)
+        m_masterPanel->setLinkReady(m_isConnected, tr("Open the port first"));
+}
+
+void SerialAssistant::onModbusReply(const QByteArray &adu)
+{
+    if (!m_isConnected || adu.isEmpty())
+        return;
+    m_txBytes += static_cast<quint64>(adu.size());
+    m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
+    requestSend(adu);
+    // 暂停只停画面，回复仍然发出。发送字节不写进接收自动保存。
+    if (m_paused)
+        return;
+    QString stamp = QLatin1Char('[') + getTimestamp() + QStringLiteral("] ");
+    if (m_hasRecvData)
+        stamp.prepend(QLatin1Char('\n'));
+    m_hasRecvData = true;
+    m_receiveText->addTimestamp(stamp);
+    m_receiveText->addText(QStringLiteral("[TX] "));
+    m_receiveText->addData(adu);
+    if (m_autoScrollCheck->isChecked())
+        m_receiveText->scrollToBottom();
+    else
+        m_receiveText->setFollowBottom(false);
+}
+
+int SerialAssistant::modbusIdleMs() const
+{
+    const int baud = qMax(selectedBaudRate(), 1200);
+    const int gap = static_cast<int>((3.5 * 11.0 * 1000.0) / baud) + 4;
+    return qBound(4, gap, 40);
 }
 
 void SerialAssistant::onIoData(const IoPacket &packet)
 {
-    appendReceivedData(packet.data);
+    if (!m_quietModbusRx)
+        appendReceivedData(packet.data);
     emit ioDataReceived(packet);
+}
+
+void SerialAssistant::onMasterFrame(const QByteArray &adu, bool showLog)
+{
+    m_quietModbusRx = !showLog;
+    if (!m_isConnected || adu.isEmpty())
+        return;
+    m_txBytes += static_cast<quint64>(adu.size());
+    m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
+    requestSend(adu);
+    if (!showLog || m_paused)
+        return;
+    QString stamp = QLatin1Char('[') + getTimestamp() + QStringLiteral("] ");
+    if (m_hasRecvData)
+        stamp.prepend(QLatin1Char('\n'));
+    m_hasRecvData = true;
+    m_receiveText->addTimestamp(stamp);
+    m_receiveText->addText(QStringLiteral("[TX] "));
+    m_receiveText->addData(adu);
+    if (m_autoScrollCheck->isChecked())
+        m_receiveText->scrollToBottom();
+    else
+        m_receiveText->setFollowBottom(false);
 }
 
 void SerialAssistant::appendReceivedData(const QByteArray &data)
@@ -1061,8 +1179,10 @@ void SerialAssistant::onAutoSendToggled(bool enabled)
 
 void SerialAssistant::onAutoSendTimer()
 {
-    if (m_sendTab->currentIndex() == 0) onSendClicked();
-    else onMultiSendSelected();
+    if (m_sendTab->currentIndex() == 0)
+        onSendClicked();
+    else if (m_sendTab->currentIndex() == 1)
+        onMultiSendSelected();
 }
 
 void SerialAssistant::onResetCounterClicked() { resetCounters(); }
@@ -1095,6 +1215,7 @@ void SerialAssistant::onMultiSendAddRow()
     QTableWidgetItem *numItem = new QTableWidgetItem(QString::number(row + 1));
     numItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     numItem->setTextAlignment(Qt::AlignCenter);
+    numItem->setToolTip(tr("Double-click the number to send this row"));
     m_multiSendTable->setItem(row, 1, numItem);
 
     m_multiSendTable->setItem(row, 2, new QTableWidgetItem("")); // Command
@@ -1385,6 +1506,10 @@ void SerialAssistant::loadSettings()
     m_addCrc16Check->setChecked(settings.value(QStringLiteral("crc16"), false).toBool());
     m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), false).toBool());
     m_sendText->setPlainText(settings.value(QStringLiteral("sendText")).toString());
+    if (m_modbusPanel)
+        m_modbusPanel->load(settings);
+    if (m_masterPanel)
+        m_masterPanel->load(settings);
     settings.endGroup();
 }
 
@@ -1412,6 +1537,10 @@ void SerialAssistant::saveSettings()
     settings.setValue(QStringLiteral("crc16"), m_addCrc16Check->isChecked());
     settings.setValue(QStringLiteral("autoSave"), m_autoSaveCheck->isChecked());
     settings.setValue(QStringLiteral("sendText"), m_sendText->toPlainText());
+    if (m_modbusPanel)
+        m_modbusPanel->save(settings);
+    if (m_masterPanel)
+        m_masterPanel->save(settings);
     settings.endGroup();
 }
 

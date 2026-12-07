@@ -510,6 +510,7 @@ void ProgramDownloadWidget::setupUi()
     m_inspectPackage = new QPushButton(this);
     m_restoreFirmware = new QPushButton(this);
     m_signPack = new QPushButton(this);
+    m_signPackZip = new QPushButton(this);
     m_chipReset = new QPushButton(this);
     m_h573Factory = new QPushButton(this);
     m_h5f4Factory = new QPushButton(this);
@@ -546,6 +547,7 @@ void ProgramDownloadWidget::setupUi()
     tools->addWidget(m_inspectPackage);
     tools->addWidget(m_restoreFirmware);
     tools->addWidget(m_signPack);
+    tools->addWidget(m_signPackZip);
     addRule();
     tools->addWidget(m_chipReset);
     m_featureTools->setVisible(false);
@@ -1907,6 +1909,7 @@ void ProgramDownloadWidget::retranslateUi()
     m_inspectPackage->setText(tr("Inspect signature package"));
     m_restoreFirmware->setText(tr("Restore firmware"));
     m_signPack->setText(tr("Sign and pack"));
+    m_signPackZip->setText(tr("Sign, pack and compress"));
     m_chipReset->setText(tr("Chip reset"));
     m_h573Factory->setText(tr("H573 factory settings"));
     m_h5f4Factory->setText(tr("H5F4 factory settings"));

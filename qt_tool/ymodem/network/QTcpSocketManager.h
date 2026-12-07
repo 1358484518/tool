@@ -11,7 +11,7 @@
 class QTcpSocket;
 class QTimer;
 
-/** TCP 客户端参数。bindPort 给客户端时请保持 0，让系统分配源端口。 */
+/** TCP 客户端参数。bindPort 为 0 时由系统分配源端口，非 0 时必须绑到这个本地端口。 */
 struct TcpConfig
 {
     QHostAddress remoteAddress;
@@ -68,7 +68,7 @@ public:
     TcpConfig currentConfig() const;                        // 拷贝一份当前连接参数
 
 public slots:
-    void start(const TcpConfig &config);                    // 按完整配置去连（可指定网卡，不要填 listen 口）
+    void start(const TcpConfig &config);                    // 按完整配置去连，可指定本机地址和本地端口
     void stop();                                            // 停定时器、abort 套接字、清空队列
 
 signals:
@@ -86,14 +86,14 @@ private slots:
     void processRecv();                                     // 兼容旧定时读路径，现在 readyRead 已读完
     void processSendQueue();                                // 把排队的包尽量写出去
     void onConnectTimeout();                                // 连接超时，abort 后走重连
-    void doReconnect();                                     // 换新套接字再 connectToHost；本机地址 bind 失败则改走默认路由
+    void doReconnect();                                     // 换新套接字再连。指定了本地端口且绑定失败则停掉并报端口错误
 
 private:
     void setState(State newState);                          // 状态变了才发 stateChanged
     Error mapQtSocketError(QAbstractSocket::SocketError err); // Qt 错误码转成本类 Error
     void applyConfig(const TcpConfig &config);              // 保存配置，必要时绑到指定网卡
     void recreateSocket();          // abort 后再 bind 不可靠，直接换新 QTcpSocket
-    bool shouldBindLocal() const;   // 只有选了具体网卡才 bind
+    bool shouldBindLocal() const;   // 指定了网卡或本地端口才 bind
 
     QTcpSocket *m_socket = nullptr;
     QTimer     *m_sendTimer;

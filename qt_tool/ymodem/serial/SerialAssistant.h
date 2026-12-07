@@ -21,9 +21,13 @@
 #include "common/IoData.h"
 
 class FastTextView;
+class ModbusSession;
+class ModbusMasterPanel;
+class ModbusSlavePanel;
 class SerialManager;
 class QYmodemFile;
 class QThread;
+class QByteArray;
 
 class QFile;
 class QGroupBox;
@@ -122,6 +126,10 @@ private:
     void showStatusMessage(const QString &message, int timeout = 3000);  // 状态栏提示
     void updatePortList(const QList<QSerialPortInfo> &ports);            // 刷新 COM 口下拉框
     void resetCounters();                                 // RX/TX 计数清零
+    void syncModbus();                                    // 把 485 面板和链路状态交给从站
+    void onModbusReply(const QByteArray &adu);            // 发出 RTU 回复，并在接收区标成发送
+    void onMasterFrame(const QByteArray &adu, bool showLog);  // 发出主站请求。定时读不写入接收窗口
+    int modbusIdleMs() const;                             // 按当前波特率算 RTU 帧间空隙
     QByteArray getReceiveText();                          // 按当前勾选格式化接收缓冲，给保存日志用
 
     QHBoxLayout *m_mainLayout;
@@ -154,6 +162,12 @@ private:
     QPushButton *m_multiExportBtn;
     QPushButton *m_multiSendBtn;
     QSpinBox *m_multiSendIntervalSpin;
+
+    QWidget *m_modbusPage = nullptr;          // 从站页签
+    ModbusSlavePanel *m_modbusPanel = nullptr;  // 从站地址、延时和寄存器表
+    ModbusMasterPanel *m_masterPanel = nullptr; // 主站读写
+    ModbusSession *m_modbus = nullptr;        // 挂在串口 IoSource 上，从站和主站共用
+    bool m_quietModbusRx = false;             // 定时读期间不把应答写进接收窗口
 
     // 右侧串口参数
     QComboBox *m_portCombo;

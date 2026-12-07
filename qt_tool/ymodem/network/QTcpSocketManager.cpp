@@ -208,6 +208,8 @@ void QTcpSocketManager::recreateSocket()
 
 bool QTcpSocketManager::shouldBindLocal() const
 {
+    if (m_config.bindPort != 0)
+        return true;
     const QHostAddress &addr = m_config.bindAddress;
     if (addr.isNull() || addr == QHostAddress::Any || addr == QHostAddress::AnyIPv4
             || addr == QHostAddress::AnyIPv6 || addr == QHostAddress::Broadcast) {
@@ -223,10 +225,26 @@ void QTcpSocketManager::doReconnect()
     // abort() 之后同一 QTcpSocket 经常还不是 UnconnectedState，再 bind 会刷警告。
     recreateSocket();
 
-    if (shouldBindLocal() && !m_socket->bind(m_config.bindAddress, 0)) {
-        // 选中的本机地址 bind 不上（网卡没就绪）时不能停在这里，否则 connectToHost 不会发出。
-        // 换一只未 bind 的套接字，让系统选能出去的网卡。
-        recreateSocket();
+    if (shouldBindLocal()) {
+        QHostAddress addr = m_config.bindAddress;
+        if (addr.isNull() || addr == QHostAddress::Any || addr == QHostAddress::AnyIPv4
+                || addr == QHostAddress::AnyIPv6 || addr == QHostAddress::Broadcast) {
+            addr = QHostAddress::AnyIPv4;
+        }
+        if (!m_socket->bind(addr, m_config.bindPort)) {
+            const QAbstractSocket::SocketError err = m_socket->error();
+            const bool portError = m_config.bindPort != 0
+                && (err == QAbstractSocket::AddressInUseError
+                    || err == QAbstractSocket::SocketAddressNotAvailableError
+                    || err == QAbstractSocket::SocketAccessError);
+            if (portError) {
+                emit errorOccurred(BindError, QStringLiteral("Port error"));
+                stop();
+                return;
+            }
+            // 只指定了网卡、没指定端口时，网卡还没就绪就改由系统选出口。
+            recreateSocket();
+        }
     }
 
     m_socket->connectToHost(

@@ -136,7 +136,8 @@ private:
     QPushButton *m_restoreFirmware = nullptr; // 解包或去掉签名，写出新文件
     FirmwareRestoreDialog *m_restoreDialog = nullptr;
     QPushButton *m_signPack = nullptr;        // 签名，或签名后再打包
-    QPushButton *m_chipReset = nullptr;       // 芯片复位，跟在签名打包后面
+    QPushButton *m_signPackZip = nullptr;     // 签名打包压缩。功能稍后接上
+    QPushButton *m_chipReset = nullptr;       // 芯片复位，跟在签名打包压缩后面
     SignPackDialog *m_signPackDialog = nullptr;
     int m_chipResetStep = 0;                  // 0 软件复位，1 硬件复位
     bool m_chipResetFailed = false;

@@ -68,7 +68,7 @@ protected:
 private:
     NetProtocol m_currentProto = static_cast<NetProtocol>(-1);
     QHostAddress m_bindAddress = QHostAddress::Any;
-    quint16 m_bindPort = 0;     // TCP/UDP 监听口；TCP 客户端不拿它去 bind
+    quint16 m_bindPort = 0;     // TCP 服务端、UDP 和 TCP 客户端的本地端口。客户端为 0 时由系统分配
     QUdpSocketManager  *m_udp = nullptr;
     QTcpSocketManager  *m_tcpClient = nullptr;
     QTcpServerManager  *m_tcpServer = nullptr;

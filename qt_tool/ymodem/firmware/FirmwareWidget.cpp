@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
+#include <QDir>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -290,7 +291,9 @@ private:
 } // namespace
 
 /**
- * 上传固件对话框，字段和网站上的上传框一致。
+ * 上传固件对话框。一次可以选多个文件，每个文件一行。
+ * 版本默认是带后缀的文件名，可以改。签名证书和充电桩型号整批共用。
+ * 上次选的目录记在 Firmware/uploadDir，下次浏览从那里开始。
  * 签名证书可以不选。充电桩型号可以有多行，空行不提交。
  */
 class FirmwareUploadDialog : public QDialog
@@ -299,10 +302,9 @@ public:
     explicit FirmwareUploadDialog(QWidget *parent);  // 建上传表单，先放一行空的型号
 
     void setCertificates(const QList<QPair<int, QString>> &certs);  // 用 id 和名称填证书下拉
-    QString filePath() const;                                        // 要上传的本地文件
-    QString version() const;                                         // 固件版本
-    QString certificateId() const;                                   // 选中的证书 id，没选就是空
-    QJsonArray models() const;                                       // 非空的厂商/型号，交给接口的 models 字段
+    QVector<QPair<QString, QString>> files() const;                 // 路径和版本，一行一个文件
+    QString certificateId() const;                                  // 选中的证书 id，没选就是空
+    QJsonArray models() const;                                      // 非空的厂商/型号，交给接口的 models 字段
 
 protected:
     void changeEvent(QEvent *event) override;  // 语言切换时刷新框里的文字
@@ -310,22 +312,34 @@ protected:
 private:
     void retranslateUi();                          // 按当前语言重写框内文字
     void addModelRow();                            // 再加一行厂商和型号
-    void browseFile();                             // 选要上传的文件
-    void tryAccept();                              // 文件和版本都有才关掉对话框
+    void addFileRow(const QString &path);          // 加一个文件，版本先填带后缀的文件名
+    void clearFiles();                             // 去掉已选文件，准备换成新的一批
+    QString uploadStartDirectory() const;          // 上次目录还在就用它，否则用固件目录
+    void browseFile();                             // 多选文件，并记下它们所在的目录
+    void tryAccept();                              // 至少有一个文件，且每行都有版本
 
     QLabel *m_fileLabel = nullptr;        // 请选择文件
     QLabel *m_versionLabel = nullptr;     // 固件版本
     QLabel *m_certLabel = nullptr;        // 签名证书，可选
     QLabel *m_modelLabel = nullptr;       // 充电桩型号
     QLabel *m_hint = nullptr;             // 缺文件或版本时的提示
-    QLineEdit *m_fileEdit = nullptr;      // 本地文件路径
-    QLineEdit *m_versionEdit = nullptr;   // 版本号
     QComboBox *m_certCombo = nullptr;     // 第一项是不选证书
     QPushButton *m_browseBtn = nullptr;   // 选择文件
     QPushButton *m_addBtn = nullptr;      // 增加一行型号
     QPushButton *m_uploadBtn = nullptr;   // 确认上传
     QPushButton *m_cancelBtn = nullptr;   // 关闭对话框
+    QVBoxLayout *m_fileRows = nullptr;    // 每个文件一行：文件名、版本、删除
     QVBoxLayout *m_modelRows = nullptr;   // 厂商、型号各一行
+    /** 上传框里的一个固件。版本可以改，默认是带后缀的文件名。 */
+    struct FileRow
+    {
+        QString path;                   // 本地完整路径
+        QWidget *line = nullptr;        // 这一行的容器，删除时一起去掉
+        QLabel *name = nullptr;         // 只显示文件名
+        QLineEdit *version = nullptr;   // 交给接口的 version
+        QPushButton *remove = nullptr;  // 从这一批里去掉
+    };
+    QVector<FileRow> m_files;  // 和 m_fileRows 里的行一一对应
     /** 上传框里的一行充电桩型号。厂商和型号都空则不提交。 */
     struct ModelRow
     {
@@ -340,19 +354,20 @@ FirmwareUploadDialog::FirmwareUploadDialog(QWidget *parent)
     : QDialog(parent)
 {
     setModal(true);
-    setMinimumWidth(460);
+    setMinimumWidth(560);
     auto *root = new QVBoxLayout(this);
     root->setSpacing(8);
 
-    auto *fileRow = new QHBoxLayout();
+    auto *fileHead = new QHBoxLayout();
     m_fileLabel = new QLabel(this);
-    m_fileEdit = new QLineEdit(this);
-    m_browseBtn = new QPushButton(this);
-    fileRow->addWidget(m_fileEdit, 1);
-    fileRow->addWidget(m_browseBtn);
-
     m_versionLabel = new QLabel(this);
-    m_versionEdit = new QLineEdit(this);
+    m_browseBtn = new QPushButton(this);
+    fileHead->addWidget(m_fileLabel, 2);
+    fileHead->addWidget(m_versionLabel, 1);
+    fileHead->addWidget(m_browseBtn);
+    m_fileRows = new QVBoxLayout();
+    m_fileRows->setSpacing(4);
+
     m_certLabel = new QLabel(this);
     m_certCombo = new QComboBox(this);
     m_modelLabel = new QLabel(this);
@@ -374,10 +389,8 @@ FirmwareUploadDialog::FirmwareUploadDialog(QWidget *parent)
     buttons->addWidget(m_cancelBtn);
     buttons->addWidget(m_uploadBtn);
 
-    root->addWidget(m_fileLabel);
-    root->addLayout(fileRow);
-    root->addWidget(m_versionLabel);
-    root->addWidget(m_versionEdit);
+    root->addLayout(fileHead);
+    root->addLayout(m_fileRows);
     root->addWidget(m_certLabel);
     root->addWidget(m_certCombo);
     root->addLayout(modelHead);
@@ -407,14 +420,12 @@ void FirmwareUploadDialog::setCertificates(const QList<QPair<int, QString>> &cer
         m_certCombo->setCurrentIndex(index);
 }
 
-QString FirmwareUploadDialog::filePath() const
+QVector<QPair<QString, QString>> FirmwareUploadDialog::files() const
 {
-    return m_fileEdit->text().trimmed();
-}
-
-QString FirmwareUploadDialog::version() const
-{
-    return m_versionEdit->text().trimmed();
+    QVector<QPair<QString, QString>> rows;
+    for (const FileRow &row : m_files)
+        rows.append(qMakePair(row.path, row.version->text().trimmed()));
+    return rows;
 }
 
 QString FirmwareUploadDialog::certificateId() const
@@ -451,6 +462,8 @@ void FirmwareUploadDialog::retranslateUi()
     m_fileLabel->setText(tr("Please choose a file"));
     m_browseBtn->setText(tr("Browse"));
     m_versionLabel->setText(tr("Firmware Version:"));
+    for (const FileRow &row : m_files)
+        row.remove->setText(tr("Del"));
     m_certLabel->setText(tr("Signing Certificate (Optional):"));
     m_modelLabel->setText(tr("Charge Point Models"));
     m_addBtn->setText(tr("Add"));
@@ -498,26 +511,90 @@ void FirmwareUploadDialog::addModelRow()
     });
 }
 
+void FirmwareUploadDialog::clearFiles()
+{
+    while (!m_files.isEmpty()) {
+        QWidget *line = m_files.last().line;
+        m_files.removeLast();
+        m_fileRows->removeWidget(line);
+        delete line;
+    }
+}
+
+void FirmwareUploadDialog::addFileRow(const QString &path)
+{
+    auto *line = new QWidget(this);
+    auto *row = new QHBoxLayout(line);
+    row->setContentsMargins(0, 0, 0, 0);
+    const QString fileName = QFileInfo(path).fileName();
+    FileRow item;
+    item.path = path;
+    item.line = line;
+    item.name = new QLabel(fileName, line);
+    item.name->setToolTip(QDir::toNativeSeparators(path));
+    item.version = new QLineEdit(fileName, line);
+    item.remove = new QPushButton(tr("Del"), line);
+    row->addWidget(item.name, 2);
+    row->addWidget(item.version, 1);
+    row->addWidget(item.remove);
+    m_fileRows->addWidget(line);
+    m_files.append(item);
+    connect(item.remove, &QPushButton::clicked, this, [this, line]() {
+        for (int i = 0; i < m_files.size(); ++i) {
+            if (m_files.at(i).line != line)
+                continue;
+            m_files.removeAt(i);
+            m_fileRows->removeWidget(line);
+            line->deleteLater();
+            break;
+        }
+    });
+}
+
+QString FirmwareUploadDialog::uploadStartDirectory() const
+{
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("Firmware"));
+    const QString dir = settings.value(QStringLiteral("uploadDir")).toString();
+    settings.endGroup();
+    // 上次的目录被删掉或还没选过时，退回设置里的固件目录。
+    if (!dir.isEmpty() && QDir(dir).exists())
+        return dir;
+    return QFileInfo(SettingsWidget::firmwareFilePath(QStringLiteral("firmware.bin"))).absolutePath();
+}
+
 void FirmwareUploadDialog::browseFile()
 {
-    const QString current = m_fileEdit->text().trimmed();
-    const QString start = current.isEmpty()
-                              ? QFileInfo(SettingsWidget::firmwareFilePath(QStringLiteral("firmware.bin"))).absolutePath()
-                              : current;
-    const QString path = QFileDialog::getOpenFileName(this, tr("Please choose a file"), start, tr("All Files (*)"));
-    if (!path.isEmpty())
-        m_fileEdit->setText(path);
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, tr("Please choose a file"), uploadStartDirectory(), tr("All Files (*)"));
+    if (paths.isEmpty())
+        return;
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("Firmware"));
+    settings.setValue(QStringLiteral("uploadDir"), QFileInfo(paths.first()).absolutePath());
+    settings.endGroup();
+    clearFiles();
+    for (const QString &path : paths)
+        addFileRow(path);
+    m_hint->clear();
 }
 
 void FirmwareUploadDialog::tryAccept()
 {
-    if (m_fileEdit->text().trimmed().isEmpty() || !QFileInfo::exists(m_fileEdit->text().trimmed())) {
+    if (m_files.isEmpty()) {
         m_hint->setText(tr("Please choose a file"));
         return;
     }
-    if (m_versionEdit->text().trimmed().isEmpty()) {
-        m_hint->setText(tr("Firmware version is required"));
-        return;
+    for (const FileRow &row : m_files) {
+        if (row.path.trimmed().isEmpty() || !QFileInfo::exists(row.path)) {
+            m_hint->setText(tr("Please choose a file"));
+            return;
+        }
+        if (row.version->text().trimmed().isEmpty()) {
+            m_hint->setText(tr("Firmware version is required"));
+            row.version->setFocus();
+            return;
+        }
     }
     m_hint->clear();
     accept();
@@ -1101,20 +1178,43 @@ void FirmwareWidget::startCertificates()
 
 void FirmwareWidget::startUpload(FirmwareUploadDialog *dialog)
 {
-    const QString path = dialog->filePath();
-    const QString version = dialog->version();
+    const QVector<QPair<QString, QString>> files = dialog->files();
     const QString certId = dialog->certificateId();
     const QJsonArray models = dialog->models();
-    auto *file = new QFile(path);
+    m_uploadQueue.clear();
+    for (const QPair<QString, QString> &file : files) {
+        PendingUpload item;
+        item.path = file.first;
+        item.version = file.second;
+        item.certId = certId;
+        item.models = models;
+        m_uploadQueue.append(item);
+    }
+    m_uploadTotal = m_uploadQueue.size();
+    if (m_uploadQueue.isEmpty())
+        return;
+    // 列表请求可能还占着 m_reply。这一批只在开头打断一次。
+    abortReply();
+    postNextUpload();
+}
+
+void FirmwareWidget::postNextUpload()
+{
+    if (m_uploadQueue.isEmpty())
+        return;
+    const PendingUpload item = m_uploadQueue.first();
+    auto *file = new QFile(item.path);
     if (!file->open(QIODevice::ReadOnly)) {
-        setStatus(tr("Cannot read file: %1").arg(path));
+        m_uploadFileName = QFileInfo(item.path).fileName();
+        m_uploadQueue.clear();
+        setBusy(false);
+        setStatus(tr("Cannot read file: %1").arg(item.path));
         delete file;
         return;
     }
-    abortReply();
     // 网站把 models 做成 encodeURIComponent(JSON)，空数组也要提交成 %5B%5D。
     const QByteArray encodedModels = QUrl::toPercentEncoding(
-        QJsonDocument(models).toJson(QJsonDocument::Compact));
+        QJsonDocument(item.models).toJson(QJsonDocument::Compact));
     auto *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
     auto addText = [multi](const char *name, const QByteArray &body) {
         QHttpPart part;
@@ -1124,11 +1224,11 @@ void FirmwareWidget::startUpload(FirmwareUploadDialog *dialog)
         multi->append(part);
     };
     addText("models", encodedModels);
-    addText("version", version.toUtf8());
-    if (!certId.isEmpty())
-        addText("signingCertId", certId.toUtf8());
+    addText("version", item.version.toUtf8());
+    if (!item.certId.isEmpty())
+        addText("signingCertId", item.certId.toUtf8());
     QHttpPart filePart;
-    m_uploadFileName = QFileInfo(path).fileName();
+    m_uploadFileName = QFileInfo(item.path).fileName();
     const QString fileName = m_uploadFileName;
     filePart.setHeader(QNetworkRequest::ContentDispositionHeader,
                        QVariant(QStringLiteral("form-data; name=\"file\"; filename=\"%1\"").arg(fileName)));
@@ -1143,7 +1243,8 @@ void FirmwareWidget::startUpload(FirmwareUploadDialog *dialog)
     m_waitingLogin = false;
     m_replyKind = ReplyKind::Upload;
     setBusy(true);
-    setStatus(tr("Uploading %1").arg(fileName));
+    const int index = m_uploadTotal - m_uploadQueue.size() + 1;
+    setStatus(tr("Uploading %1/%2 %3").arg(index).arg(m_uploadTotal).arg(fileName));
     m_reply = m_nam->post(request, multi);
     multi->setParent(m_reply);
     connect(m_reply, &QNetworkReply::finished, this, &FirmwareWidget::onReplyFinished);
@@ -1200,8 +1301,13 @@ void FirmwareWidget::onReplyFinished()
         const QString detail = error.isEmpty() ? QString::number(status) : error;
         if (login)
             setStatus(tr("Sign-in failed: %1").arg(detail));
-        else if (kind == ReplyKind::Upload)
-            setStatus(tr("Upload failed: %1").arg(detail));
+        else if (kind == ReplyKind::Upload) {
+            m_uploadQueue.clear();
+            const QString named = m_uploadFileName.isEmpty()
+                                      ? detail
+                                      : m_uploadFileName + QStringLiteral(": ") + detail;
+            setStatus(tr("Upload failed: %1").arg(named));
+        }
         else if (kind == ReplyKind::Delete)
             setStatus(tr("Delete failed: %1").arg(detail));
         else if (kind == ReplyKind::List)
@@ -1257,14 +1363,24 @@ void FirmwareWidget::onReplyFinished()
         const QJsonObject root = doc.object();
         const QString code = root.value(QStringLiteral("code")).toString();
         if (parseError.error != QJsonParseError::NoError || (!code.isEmpty() && code != QLatin1String("0000"))) {
+            const QString failedName = m_uploadFileName;
+            m_uploadQueue.clear();
             setBusy(false);
             QString message = root.value(QStringLiteral("message")).toString();
             if (message.isEmpty())
                 message = code.isEmpty() ? QString::fromUtf8(body.left(180)) : code;
-            setStatus(tr("Upload failed: %1").arg(message));
+            const QString named = failedName.isEmpty() ? message : failedName + QStringLiteral(": ") + message;
+            setStatus(tr("Upload failed: %1").arg(named));
             return;
         }
-        setStatus(tr("Uploaded %1").arg(m_uploadFileName));
+        if (!m_uploadQueue.isEmpty())
+            m_uploadQueue.removeFirst();
+        if (!m_uploadQueue.isEmpty()) {
+            postNextUpload();
+            return;
+        }
+        setStatus(m_uploadTotal > 1 ? tr("Uploaded %1 firmwares").arg(m_uploadTotal)
+                                    : tr("Uploaded %1").arg(m_uploadFileName));
         m_page = 1;
         startList();
         return;
