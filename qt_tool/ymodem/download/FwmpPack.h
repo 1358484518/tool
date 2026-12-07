@@ -17,9 +17,9 @@ class QEvent;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
-class QProcess;
 class QPushButton;
 class QRadioButton;
+class FwmpSigner;
 
 class QListWidget;
 class QTableWidget;
@@ -70,6 +70,7 @@ private:
     void refresh();        // 只读打开当前文件，填打包和签名信息
     void writeUnpacked();  // 有 FWMP 时去掉包头，写到窗口里的路径
     void writeUnsigned();  // 去掉 MCUboot 头和签名。打包的先写出解包文件
+    void writeCompressed();  // 还原 V2 压缩包：每个槽位一份 V1，SECC 两侧都在时再写合包
     void fillOutputPaths();  // 按当前固件填默认输出路径
     void loadPaths();        // 打开时填回上次的固件和输出路径
     void savePaths() const;
@@ -88,6 +89,7 @@ private:
     QPushButton *m_unsignedBrowse = nullptr;
     QPushButton *m_unpacked = nullptr;
     QPushButton *m_unsigned = nullptr;
+    QPushButton *m_compressed = nullptr;  // 还原 V2 压缩固件
     QLabel *m_status = nullptr;
     QString m_file;
 };
@@ -124,6 +126,7 @@ private:
     void begin(bool packAfter);
     void startSign(const QByteArray &bytes, bool fileIsBin, bool packAfter);
     void finishSign(bool ok, const QString &message);
+    void onSignerFinished(bool ok, const QString &message, const QString &signedPath);  // 签名模块结束，再按需要打旧格式的包
     QString askSavePath(const QString &suggested, const QString &filter, const QString &suffix);  // 选择写出路径。取消返回空
     bool writePackedFile(const QByteArray &signedBytes, const QString &out, QString *message);  // 写到选好的路径
     void showResult(bool ok, const QString &message);
@@ -153,7 +156,7 @@ private:
     QPushButton *m_packed = nullptr;
     QPlainTextEdit *m_log = nullptr;
     QLabel *m_status = nullptr;
-    QProcess *m_process = nullptr;
+    FwmpSigner *m_signer = nullptr;
     QString m_file;
     QString m_kit;
     QString m_chip;

@@ -2,6 +2,7 @@
 
 #include "DaObk.h"
 #include "FwmpPack.h"
+#include "FwmpCompressDialog.h"
 #include "SettingsWidget.h"
 
 #include <QButtonGroup>
@@ -461,6 +462,7 @@ ProgramDownloadWidget::ProgramDownloadWidget(QWidget *parent)
     connect(m_inspectPackage, &QPushButton::clicked, this, &ProgramDownloadWidget::inspectPackage);
     connect(m_restoreFirmware, &QPushButton::clicked, this, &ProgramDownloadWidget::restoreFirmware);
     connect(m_signPack, &QPushButton::clicked, this, &ProgramDownloadWidget::signAndPack);
+    connect(m_signPackZip, &QPushButton::clicked, this, &ProgramDownloadWidget::signPackCompress);
     connect(m_chipReset, &QPushButton::clicked, this, &ProgramDownloadWidget::runChipReset);
     connect(m_h573Factory, &QPushButton::clicked, this, &ProgramDownloadWidget::runH573Factory);
     connect(m_h5f4Factory, &QPushButton::clicked, this, &ProgramDownloadWidget::runH5f4Factory);
@@ -1046,6 +1048,8 @@ void ProgramDownloadWidget::setDownloadRunning(bool running)
     m_chipReset->setEnabled(!running);
     if (m_signPackDialog)
         m_signPackDialog->setDownloadBusy(running);
+    if (m_compressDialog)
+        m_compressDialog->setDownloadBusy(running);
     m_key->setEnabled(!running);
     m_chooseKey->setEnabled(!running);
     m_daClose->setEnabled(!running);
@@ -1581,6 +1585,26 @@ void ProgramDownloadWidget::signAndPack()
         m_signPackDialog->show();
     m_signPackDialog->raise();
     m_signPackDialog->activateWindow();
+}
+
+void ProgramDownloadWidget::signPackCompress()
+{
+    if (!m_compressDialog) {
+        m_compressDialog = new FwmpCompressDialog(this);
+        connect(m_compressDialog, &FwmpCompressDialog::signingChanged, this, [this](bool running) {
+            if (running)
+                setDownloadRunning(true);
+            else if (!m_process)
+                setDownloadRunning(false);
+        });
+    }
+    m_compressDialog->setDownloadBusy(m_process != nullptr);
+    if (m_compressDialog->isMinimized())
+        m_compressDialog->showNormal();
+    else
+        m_compressDialog->show();
+    m_compressDialog->raise();
+    m_compressDialog->activateWindow();
 }
 
 void ProgramDownloadWidget::runChipReset()

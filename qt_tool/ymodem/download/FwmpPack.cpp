@@ -1,4 +1,7 @@
 #include "FwmpPack.h"
+#include "FwmpSign.h"
+#include "FwmpV1.h"
+#include "FwmpV2.h"
 
 #include "SettingsWidget.h"
 
@@ -34,22 +37,6 @@
 #include <QVBoxLayout>
 
 namespace {
-
-QByteArray fwmpHeader(const QByteArray &payload, quint8 imageType, quint8 target)  // 64 字节，和小端 Python struct 一致
-{
-    const QByteArray hash = QCryptographicHash::hash(payload, QCryptographicHash::Sha256);
-    QByteArray header;
-    QDataStream stream(&header, QIODevice::WriteOnly);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    stream.writeRawData("FWMP", 4);
-    stream << quint8(1) << quint16(64) << quint8(0);
-    stream << imageType << quint8(0) << quint8(0) << quint8(0) << quint16(0) << target << quint8(0);
-    stream.writeRawData("\0\0\0\0", 4);
-    stream << quint32(payload.size());
-    stream.writeRawData(hash.constData(), hash.size());
-    stream.writeRawData(QByteArray(8, '\0').constData(), 8);
-    return header;
-}
 
 QString fileBeside(const QString &path, const QString &suffix)  // 同目录、同名，换成给定扩展名
 {
@@ -943,8 +930,10 @@ FirmwareRestoreDialog::FirmwareRestoreDialog(QWidget *parent)
     auto *actions = new QHBoxLayout();
     m_unpacked = new QPushButton(this);
     m_unsigned = new QPushButton(this);
+    m_compressed = new QPushButton(this);
     actions->addWidget(m_unpacked);
     actions->addWidget(m_unsigned);
+    actions->addWidget(m_compressed);
     actions->addStretch();
     layout->addLayout(actions);
 
@@ -957,6 +946,7 @@ FirmwareRestoreDialog::FirmwareRestoreDialog(QWidget *parent)
     connect(m_unsignedBrowse, &QPushButton::clicked, this, &FirmwareRestoreDialog::browseUnsigned);
     connect(m_unpacked, &QPushButton::clicked, this, &FirmwareRestoreDialog::writeUnpacked);
     connect(m_unsigned, &QPushButton::clicked, this, &FirmwareRestoreDialog::writeUnsigned);
+    connect(m_compressed, &QPushButton::clicked, this, &FirmwareRestoreDialog::writeCompressed);
     connect(m_unpackedOut, &QLineEdit::editingFinished, this, &FirmwareRestoreDialog::savePaths);
     connect(m_unsignedOut, &QLineEdit::editingFinished, this, &FirmwareRestoreDialog::savePaths);
     loadPaths();
@@ -980,6 +970,7 @@ void FirmwareRestoreDialog::retranslateUi()
     m_unsignedBrowse->setText(tr("Select path"));
     m_unpacked->setText(tr("Output unpacked firmware"));
     m_unsigned->setText(tr("Output unsigned firmware"));
+    m_compressed->setText(tr("Restore compressed firmware"));
     if (m_file.isEmpty())
         m_status->setText(tr("Select a firmware file."));
     else
@@ -1153,6 +1144,84 @@ void FirmwareRestoreDialog::writeUnpacked()
     QMessageBox::information(this, tr("Restore firmware"), message);
 }
 
+void FirmwareRestoreDialog::writeCompressed()
+{
+    if (m_file.isEmpty()) {
+        m_status->setText(tr("Select a firmware file."));
+        return;
+    }
+    QFile input(m_file);
+    if (!input.open(QIODevice::ReadOnly)) {
+        const QString message = tr("Cannot read %1").arg(m_file);
+        m_status->setText(message);
+        QMessageBox::warning(this, tr("Restore firmware"), message);
+        return;
+    }
+    const QByteArray bytes = input.readAll();
+    input.close();
+    FwmpV2Parts parts;
+    const QString verified = fwmpVerifyV2(bytes, &parts);
+    if (!verified.isEmpty()) {
+        m_status->setText(verified);
+        QMessageBox::warning(this, tr("Restore firmware"), verified);
+        return;
+    }
+    QFileInfo info(m_file);
+    QString stem = info.completeBaseName();
+    if (stem.endsWith(QLatin1String("_V2")))
+        stem.chop(3);
+    const QDir dir = info.dir();
+    QList<QPair<QString, QByteArray>> outputs;
+    auto addV1 = [&](bool secc, const QByteArray &secure, const QByteArray &nonSecure, const QString &suffix) -> bool {
+        if (secure.isEmpty() && nonSecure.isEmpty())
+            return true;
+        QString error;
+        const QByteArray packed = fwmpBuildV1(secc, secure, nonSecure, parts.target, &error);
+        const QString check = fwmpVerifyV1(packed, nullptr);
+        if (packed.isEmpty() || !check.isEmpty()) {
+            const QString message = packed.isEmpty() ? error : check;
+            m_status->setText(message);
+            QMessageBox::warning(this, tr("Restore firmware"), message);
+            return false;
+        }
+        outputs.append(qMakePair(dir.filePath(stem + suffix + QStringLiteral(".bin")), packed));
+        return true;
+    };
+    if (!addV1(true, parts.seccSecure, QByteArray(), QStringLiteral("_SECC_S"))
+        || !addV1(true, QByteArray(), parts.seccNonSecure, QStringLiteral("_SECC_NS"))
+        || !addV1(false, parts.ccuSecure, QByteArray(), QStringLiteral("_CCU_S"))
+        || !addV1(false, QByteArray(), parts.ccuNonSecure, QStringLiteral("_CCU_NS")))
+        return;
+    if (!parts.seccSecure.isEmpty() && !parts.seccNonSecure.isEmpty()
+        && !addV1(true, parts.seccSecure, parts.seccNonSecure, QStringLiteral("_SECC")))
+        return;
+    QStringList existing;
+    for (const auto &item : outputs) {
+        if (QFileInfo::exists(item.first))
+            existing << QDir::toNativeSeparators(item.first);
+    }
+    if (!existing.isEmpty()) {
+        const auto answer = QMessageBox::question(this, tr("Restore firmware"),
+                                                   tr("Replace the existing output?") + QLatin1Char('\n') + existing.join(QLatin1Char('\n')));
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+    QStringList written;
+    for (const auto &item : outputs) {
+        QString path;
+        QString error;
+        if (!writeBinTo(m_file, item.first, item.second, &path, &error)) {
+            m_status->setText(error);
+            QMessageBox::warning(this, tr("Restore firmware"), error);
+            return;
+        }
+        written << path;
+    }
+    const QString message = tr("Wrote %1").arg(written.join(QStringLiteral("\n")));
+    m_status->setText(message);
+    QMessageBox::information(this, tr("Restore firmware"), message);
+}
+
 void FirmwareRestoreDialog::writeUnsigned()
 {
     if (m_file.isEmpty()) {
@@ -1231,90 +1300,6 @@ void FirmwareRestoreDialog::writeUnsigned()
 }
 
 namespace {
-
-struct SignProduct {
-    const char *name;
-    bool h573;
-    const char *devProfile;
-    const char *prodProfile;
-};
-
-const SignProduct kSignProducts[] = {
-    {"G0", true, "DEV-CCU", "G0-V2G"},
-    {"RAT", true, "DEV-CCU", "RAT-V2G"},
-    {"RD0047", true, "DEV-CCU", "RD0047-V2G"},
-    {"RD0050", true, "DEV-CCU", "RD0047-V2G"},
-    {"EAW", true, "DEV-CCU", "RD0047-V2G"},
-    {"SECC", false, "DEV-SECC", "SECC-AC-1"},
-};
-
-QString signAppDir()
-{
-    return QDir(QCoreApplication::applicationDirPath()).absolutePath();
-}
-
-QString signAcsfParent()
-{
-    const QString inside = QStringLiteral("G0/G0-test/windows-tfm-tools/flash_stm32h573.bat");
-    const QString marker = QStringLiteral("ACSF/") + inside;
-    if (QFileInfo::exists(QDir(signAppDir()).absoluteFilePath(marker)))
-        return signAppDir();
-#ifdef ACSF_DIR
-    const QString compiled = QDir::cleanPath(QString::fromUtf8(ACSF_DIR));
-    if (QFileInfo::exists(QDir(compiled).filePath(inside)))
-        return QFileInfo(compiled).dir().absolutePath();
-#endif
-    return QString();
-}
-
-QString kitWithSignBat(const QString &root)
-{
-    if (root.isEmpty())
-        return QString();
-    const QString bat = QDir(root).filePath(QStringLiteral("sign_kit/sign.bat"));
-    return QFileInfo::exists(bat) ? QFileInfo(bat).absolutePath() : QString();
-}
-
-QString signConfigValue(const QString &filePath, const QString &key)
-{
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly))
-        return QString();
-    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
-    for (QString line : lines) {
-        line = line.trimmed();
-        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
-            continue;
-        const int eq = line.indexOf(QLatin1Char('='));
-        if (eq <= 0)
-            continue;
-        if (line.left(eq).trimmed().compare(key, Qt::CaseInsensitive) != 0)
-            continue;
-        QString value = line.mid(eq + 1).trimmed();
-        const int hash = value.indexOf(QLatin1Char('#'));
-        if (hash >= 0)
-            value = value.left(hash).trimmed();
-        return value;
-    }
-    return QString();
-}
-
-bool signVersionOk(const QString &version)
-{
-    return QRegularExpression(QStringLiteral("^\\d+\\.\\d+\\.\\d+(?:\\+\\d+)?$")).match(version).hasMatch();
-}
-
-QString signKitDirectory()
-{
-    const QString beside = kitWithSignBat(signAppDir());
-    if (!beside.isEmpty())
-        return beside;
-    const QString packaged = kitWithSignBat(signAcsfParent());
-    if (!packaged.isEmpty())
-        return packaged;
-    const QString fallback = QStringLiteral("C:/Users/13584/Desktop/stm32h5xx/tool/qt_tool/sign_kit/sign.bat");
-    return QFileInfo::exists(fallback) ? QFileInfo(fallback).absolutePath() : QString();
-}
 
 enum class SignPackKind {
     Unreadable,
@@ -1417,8 +1402,8 @@ SignPackDialog::SignPackDialog(QWidget *parent)
     auto *productLabel = new QLabel(this);
     productLabel->setObjectName(QStringLiteral("productLabel"));
     m_product = new QComboBox(this);
-    for (const SignProduct &product : kSignProducts)
-        m_product->addItem(QString::fromLatin1(product.name));
+    for (int i = 0; i < fwmpProductCount(); ++i)
+        m_product->addItem(QString::fromLatin1(fwmpProductAt(i).name));
     productRow->addWidget(productLabel);
     productRow->addWidget(m_product);
     productRow->addStretch();
@@ -1524,6 +1509,9 @@ SignPackDialog::SignPackDialog(QWidget *parent)
     connect(m_packed, &QPushButton::clicked, this, &SignPackDialog::outputPacked);
     connect(m_signedOut, &QLineEdit::editingFinished, this, &SignPackDialog::savePaths);
     connect(m_fwmpEdit, &QLineEdit::editingFinished, this, &SignPackDialog::savePaths);
+    m_signer = new FwmpSigner(this);
+    connect(m_signer, &FwmpSigner::logReady, this, &SignPackDialog::appendLog);
+    connect(m_signer, &FwmpSigner::finished, this, &SignPackDialog::onSignerFinished);
     loadPaths();
     retranslateUi();
     loadStoredVersions();
@@ -1575,9 +1563,9 @@ void SignPackDialog::retranslateUi()
 void SignPackDialog::updateProfileText()
 {
     const int index = m_product->currentIndex();
-    if (index < 0 || index >= int(sizeof(kSignProducts) / sizeof(kSignProducts[0])))
+    if (index < 0 || index >= fwmpProductCount())
         return;
-    const SignProduct &product = kSignProducts[index];
+    const FwmpProduct &product = fwmpProductAt(index);
     const QString slotText = product.h573
         ? tr("H573 slots S 0x0C044000, NS 0x0C100000")
         : tr("H5F4 slots S 0x0C078000, NS 0x0C0F8000");
@@ -1590,13 +1578,13 @@ void SignPackDialog::updateProfileText()
 void SignPackDialog::loadStoredVersions()
 {
     const int index = m_product->currentIndex();
-    if (index < 0 || index >= int(sizeof(kSignProducts) / sizeof(kSignProducts[0])))
+    if (index < 0 || index >= fwmpProductCount())
         return;
-    const QString kit = signKitDirectory();
-    const QString chip = kSignProducts[index].h573 ? QStringLiteral("h573") : QStringLiteral("h5f4");
+    const QString kit = fwmpSignKit();
+    const QString chip = fwmpProductAt(index).h573 ? QStringLiteral("h573") : QStringLiteral("h5f4");
     const QString configPath = QDir(kit).filePath(QStringLiteral("config.") + chip);
-    const QString secure = signConfigValue(configPath, QStringLiteral("MCUBOOT_IMAGE_VERSION_S"));
-    const QString app = signConfigValue(configPath, QStringLiteral("MCUBOOT_IMAGE_VERSION_NS"));
+    const QString secure = fwmpSignConfig(configPath, QStringLiteral("MCUBOOT_IMAGE_VERSION_S"));
+    const QString app = fwmpSignConfig(configPath, QStringLiteral("MCUBOOT_IMAGE_VERSION_NS"));
     m_versionS->setText(secure);
     m_versionN->setText(app);
     if (secure.isEmpty() || app.isEmpty())
@@ -1777,15 +1765,15 @@ void SignPackDialog::begin(bool packAfter)
 void SignPackDialog::startSign(const QByteArray &bytes, bool fileIsBin, bool packAfter)
 {
     const int index = m_product->currentIndex();
-    if (index < 0 || index >= int(sizeof(kSignProducts) / sizeof(kSignProducts[0])))
+    if (index < 0 || index >= fwmpProductCount())
         return;
-    const SignProduct &product = kSignProducts[index];
+    const FwmpProduct &product = fwmpProductAt(index);
     const QString version = (m_sideS->isChecked() ? m_versionS : m_versionN)->text().trimmed();
-    if (!version.isEmpty() && !signVersionOk(version)) {
+    if (!version.isEmpty() && !fwmpSignVersionOk(version)) {
         showResult(false, tr("Version must look like 2.3.1."));
         return;
     }
-    m_kit = signKitDirectory();
+    m_kit = fwmpSignKit();
     if (m_kit.isEmpty()) {
         const QString message = tr("Cannot find sign kit: %1").arg(QStringLiteral("sign_kit"));
         appendLog(message + QLatin1Char('\n'));
@@ -1835,103 +1823,57 @@ void SignPackDialog::startSign(const QByteArray &bytes, bool fileIsBin, bool pac
     m_chip = product.h573 ? QStringLiteral("h573") : QStringLiteral("h5f4");
     m_profileName = QString::fromLatin1(m_production ? product.prodProfile : product.devProfile);
 
-    const QString bat = QDir(m_kit).filePath(QStringLiteral("sign.bat"));
-    const QString kind = m_sideS->isChecked() ? QStringLiteral("s") : QStringLiteral("ns");
-    const QString input = QDir::toNativeSeparators(m_signInput);
-    m_process = new QProcess(this);
-    m_process->setWorkingDirectory(m_kit);
-    m_process->setProcessChannelMode(QProcess::MergedChannels);
-    connect(m_process, &QProcess::readyReadStandardOutput, this, [this]() {
-        if (!m_process)
-            return;
-        const QString text = QString::fromLocal8Bit(m_process->readAllStandardOutput());
-        if (!text.isEmpty())
-            appendLog(text);
-    });
-    connect(m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-            this, [this](int code, QProcess::ExitStatus status) {
-                if (!m_process || !m_signing)
-                    return;
-                const QString tail = QString::fromLocal8Bit(m_process->readAllStandardOutput());
-                if (!tail.isEmpty())
-                    appendLog(tail);
-                QProcess *process = m_process;
-                m_process = nullptr;
-                process->deleteLater();
-                const bool ok = status != QProcess::CrashExit && code == 0;
-                if (!ok) {
-                    if (!sameFile(m_expectedSigned, m_finalSigned))
-                        QFile::remove(m_expectedSigned);
-                    finishSign(false, tr("Signing failed, exit code %1").arg(code));
-                    return;
-                }
-                if (!QFileInfo::exists(m_expectedSigned)) {
-                    finishSign(false, tr("Cannot find file: %1").arg(m_expectedSigned));
-                    return;
-                }
-                QString moveError;
-                if (!moveToPath(m_expectedSigned, m_finalSigned, &moveError)) {
-                    finishSign(false, moveError);
-                    return;
-                }
-                const QString signedPath = QDir::toNativeSeparators(QFileInfo(m_finalSigned).absoluteFilePath());
-                if (!m_packAfter) {
-                    finishSign(true, tr("Wrote %1").arg(signedPath));
-                    return;
-                }
-                QFile signedFile(signedPath);
-                if (!signedFile.open(QIODevice::ReadOnly)) {
-                    finishSign(false, tr("Wrote %1").arg(signedPath) + QLatin1Char('\n') + tr("Cannot read"));
-                    return;
-                }
-                const QByteArray payload = signedFile.readAll();
-                signedFile.close();
-                QString packMessage;
-                if (!writePackedFile(payload, m_fwmpOut, &packMessage)) {
-                    finishSign(false, tr("Wrote %1").arg(signedPath) + QLatin1Char('\n') + packMessage);
-                    return;
-                }
-                finishSign(true, tr("Wrote %1").arg(signedPath) + QLatin1Char('\n') + packMessage);
-            });
-    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart || !m_process)
-            return;
-        QProcess *process = m_process;
-        m_process = nullptr;
-        process->disconnect(this);
-        process->deleteLater();
-        if (!sameFile(m_expectedSigned, m_finalSigned))
-            QFile::remove(m_expectedSigned);
-        finishSign(false, tr("Cannot start script: %1").arg(QDir(m_kit).filePath(QStringLiteral("sign.bat"))));
-    });
-
-    QStringList args;
-    args << QStringLiteral("/c")
-         << QDir::toNativeSeparators(bat)
-         << QStringLiteral("--chip")
-         << m_chip
-         << (m_production ? QStringLiteral("--prod") : QStringLiteral("--dev"))
-         << QStringLiteral("--profile")
-         << m_profileName;
-    if (!version.isEmpty())
-        args << QStringLiteral("--version") << version;
-    args << kind << input;
-    QStringList shown;
-    for (int i = 1; i < args.size(); ++i) {
-        const QString arg = args.at(i);
-        if (arg.contains(QLatin1Char(' ')) || arg.contains(QLatin1Char('\t')))
-            shown << QLatin1Char('"') + arg + QLatin1Char('"');
-        else
-            shown << arg;
-    }
-    appendLog(tr("Sign kit: %1").arg(QDir::toNativeSeparators(m_kit)) + QLatin1Char('\n'));
-    appendLog(tr("Signing %1 %2").arg(kind.toUpper(), input) + QLatin1Char('\n'));
-    appendLog(shown.join(QLatin1Char(' ')) + QLatin1Char('\n'));
+    FwmpSignRequest request;
+    request.chip = m_chip;
+    request.profile = m_profileName;
+    request.remote = m_production;
+    request.secure = m_sideS->isChecked();
+    request.version = version;
+    request.inputPath = m_signInput;
     m_signing = true;
     updateButtons();
     m_status->setText(tr("Signing %1").arg(QString::fromLatin1(product.name)));
     emit signingChanged(true);
-    m_process->start(QStringLiteral("cmd.exe"), args);
+    m_signer->start(request);
+}
+
+void SignPackDialog::onSignerFinished(bool ok, const QString &message, const QString &signedPath)
+{
+    if (!m_signing)
+        return;
+    if (!ok) {
+        if (!signedPath.isEmpty() && !sameFile(signedPath, m_finalSigned))
+            QFile::remove(signedPath);
+        finishSign(false, message);
+        return;
+    }
+    if (!QFileInfo::exists(signedPath)) {
+        finishSign(false, tr("Cannot find file: %1").arg(signedPath));
+        return;
+    }
+    QString moveError;
+    if (!moveToPath(signedPath, m_finalSigned, &moveError)) {
+        finishSign(false, moveError);
+        return;
+    }
+    const QString finalPath = QDir::toNativeSeparators(QFileInfo(m_finalSigned).absoluteFilePath());
+    if (!m_packAfter) {
+        finishSign(true, tr("Wrote %1").arg(finalPath));
+        return;
+    }
+    QFile signedFile(finalPath);
+    if (!signedFile.open(QIODevice::ReadOnly)) {
+        finishSign(false, tr("Wrote %1").arg(finalPath) + QLatin1Char('\n') + tr("Cannot read"));
+        return;
+    }
+    const QByteArray payload = signedFile.readAll();
+    signedFile.close();
+    QString packMessage;
+    if (!writePackedFile(payload, m_fwmpOut, &packMessage)) {
+        finishSign(false, tr("Wrote %1").arg(finalPath) + QLatin1Char('\n') + packMessage);
+        return;
+    }
+    finishSign(true, tr("Wrote %1").arg(finalPath) + QLatin1Char('\n') + packMessage);
 }
 
 void SignPackDialog::finishSign(bool ok, const QString &message)
@@ -1966,7 +1908,7 @@ bool SignPackDialog::writePackedFile(const QByteArray &signedBytes, const QStrin
             *message = tr("Cannot write FWMP: %1").arg(out);
         return false;
     }
-    const QByteArray header = fwmpHeader(signedBytes, m_imageType, m_imageType);
+    const QByteArray header = fwmpLegacyHeader(signedBytes, m_imageType, m_imageType);
     if (header.size() != 64) {
         if (message)
             *message = tr("Invalid header");

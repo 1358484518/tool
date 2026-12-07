@@ -19,6 +19,7 @@ class QPlainTextEdit;
 class QProcess;
 class FirmwareRestoreDialog;
 class SignPackDialog;
+class FwmpCompressDialog;
 class PackageInspectDialog;
 class QPushButton;
 class QRadioButton;
@@ -91,6 +92,7 @@ private:
     void inspectPackage();      // 打开独立窗口，只读解析打包和签名信息
     void restoreFirmware();     // 打开独立窗口，解包或去掉签名后写出新文件
     void signAndPack();         // 打开独立窗口，签名或签名后再打 FWMP
+    void signPackCompress();    // 打开独立窗口，签名、V1 打包或 V2 压缩各自输出
     void runH5f4Factory();      // 连续跑两次 H5F4 出厂设置脚本，输出进日志
     void runChipReset();        // 先软件复位，再硬件复位。命令写在程序里
     void startChipResetStep();  // 跑当前这一步复位
@@ -136,9 +138,10 @@ private:
     QPushButton *m_restoreFirmware = nullptr; // 解包或去掉签名，写出新文件
     FirmwareRestoreDialog *m_restoreDialog = nullptr;
     QPushButton *m_signPack = nullptr;        // 签名，或签名后再打包
-    QPushButton *m_signPackZip = nullptr;     // 签名打包压缩。功能稍后接上
+    QPushButton *m_signPackZip = nullptr;     // 打开签名、打包、压缩窗口
     QPushButton *m_chipReset = nullptr;       // 芯片复位，跟在签名打包压缩后面
     SignPackDialog *m_signPackDialog = nullptr;
+    FwmpCompressDialog *m_compressDialog = nullptr;  // 四个槽位的签名、V1 和 V2
     int m_chipResetStep = 0;                  // 0 软件复位，1 硬件复位
     bool m_chipResetFailed = false;
     QString m_chipResetCli;

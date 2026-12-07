@@ -47,6 +47,11 @@ SOURCES += \
     download/ProgramDownloadWidget.cpp \
     download/DaObk.cpp \
     download/FwmpPack.cpp \
+    download/FwmpSign.cpp \
+    download/FwmpV1.cpp \
+    download/FwmpDeflate.cpp \
+    download/FwmpV2.cpp \
+    download/FwmpCompressDialog.cpp \
     ftp/FtpCommand.cpp \
     ftp/DataConnection.cpp \
     ftp/FtpListCommand.cpp \
@@ -91,6 +96,11 @@ HEADERS += \
     download/ProgramDownloadWidget.h \
     download/DaObk.h \
     download/FwmpPack.h \
+    download/FwmpSign.h \
+    download/FwmpV1.h \
+    download/FwmpDeflate.h \
+    download/FwmpV2.h \
+    download/FwmpCompressDialog.h \
     ftp/FtpCommand.h \
     ftp/DataConnection.h \
     ftp/FtpListCommand.h \
