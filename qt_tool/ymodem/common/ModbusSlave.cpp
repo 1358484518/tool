@@ -191,7 +191,7 @@ QByteArray ModbusParser::encode(const ModbusRequest &request, const QByteArray &
 
 void ModbusMap::setUnitId(int unitId)
 {
-    m_unitId = unitId;
+    m_unitId = qBound(0, unitId, 255);
 }
 
 void ModbusMap::setRegisters(const QMap<int, quint16> &registers)
@@ -201,7 +201,7 @@ void ModbusMap::setRegisters(const QMap<int, quint16> &registers)
 
 QByteArray ModbusMap::replyPdu(quint8 unitId, const QByteArray &pdu, QMap<int, quint16> *written)
 {
-    if (m_unitId < 1 || m_unitId > 247 || unitId == 0 || unitId != static_cast<quint8>(m_unitId))
+    if (m_unitId < 0 || m_unitId > 255 || unitId != static_cast<quint8>(m_unitId))
         return {};
     if (pdu.isEmpty())
         return {};

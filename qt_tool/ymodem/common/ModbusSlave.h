@@ -56,7 +56,7 @@ private:
 class ModbusMap
 {
 public:
-    void setUnitId(int unitId);                        // 1 到 247，超出范围时不回答
+    void setUnitId(int unitId);                        // 0 到 255，和收到的地址不一致时不回答
     void setRegisters(const QMap<int, quint16> &registers);  // 键是寄存器地址，值是 16 位数据
     QByteArray replyPdu(quint8 unitId, const QByteArray &pdu, QMap<int, quint16> *written);  // 空表示不该回。written 记下这次写入的地址和值
 
@@ -80,7 +80,7 @@ public:
     void bind(IoSource *source);                       // 改听这条链路的 ioDataReceived
     void setLinkOpen(bool open);                       // 串口已打开，或 TCP 客户端已连上
     void setEnabled(bool enabled);                     // 从站页签上的启用开关
-    void setUnitId(int unitId);                        // 本机从站地址，1 到 247
+    void setUnitId(int unitId);                        // 本机从站地址，0 到 255
     void setReplyDelayMs(int ms);                      // 收到请求后隔这么久再发回复
     void setIdleMs(int ms);                            // RTU 帧间空隙，TCP 不用
     void setRegisters(const QMap<int, quint16> &registers);  // 从站模拟表，键是地址

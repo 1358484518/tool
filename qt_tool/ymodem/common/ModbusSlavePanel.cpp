@@ -245,9 +245,9 @@ ModbusSlavePanel::ModbusSlavePanel(QWidget *parent)
     m_addrLabel = new QLabel(this);
     bar->addWidget(m_addrLabel);
     m_addr = new QSpinBox(this);
-    m_addr->setRange(1, 247);
+    m_addr->setRange(0, 255);
     m_addr->setValue(1);
-    m_addr->setMaximumWidth(70);
+    m_addr->setMinimumWidth(72);
     bar->addWidget(m_addr);
     m_delayLabel = new QLabel(this);
     bar->addWidget(m_delayLabel);
@@ -304,9 +304,9 @@ ModbusMasterPanel::ModbusMasterPanel(QWidget *parent)
     m_deviceLabel = new QLabel(this);
     bar->addWidget(m_deviceLabel);
     m_device = new QSpinBox(this);
-    m_device->setRange(1, 247);
+    m_device->setRange(0, 255);
     m_device->setValue(1);
-    m_device->setMaximumWidth(70);
+    m_device->setMinimumWidth(72);
     bar->addWidget(m_device);
     m_kind = new QComboBox(this);
     m_kind->addItem(QString());
