@@ -342,12 +342,12 @@ void NetAssistWidget::initUi()
     m_autoSaveCheck = new QCheckBox(tr("Auto Save"), m_groupRecvSetting);
     m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to net_auto.txt in the log directory"));
     recvGrid->addWidget(m_autoSaveCheck, r, 0);
+    m_checkShowRecvAddr = new QCheckBox(tr("Show Addr"), m_groupRecvSetting);
+    recvGrid->addWidget(m_checkShowRecvAddr, r, 1);
     r++;
 
     m_checkShowDirection = new QCheckBox(tr("Show Dir"), m_groupRecvSetting);
     recvGrid->addWidget(m_checkShowDirection, r, 0);
-    m_checkShowRecvAddr = new QCheckBox(tr("Show Addr"), m_groupRecvSetting);
-    recvGrid->addWidget(m_checkShowRecvAddr, r, 1);
     rightLayout->addWidget(m_groupRecvSetting);
 
     m_btnResetCount = new QPushButton(tr("Reset Counter"), rightPanel);
