@@ -1,4 +1,5 @@
 #include "QTcpServerManager.h"
+#include "TcpRelease.h"
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -54,7 +55,8 @@ void QTcpServerManager::stop()
     for (auto it = m_clients.begin(); it != m_clients.end(); ++it) {
         QTcpSocket *socket = it.value();
         TcpClientInfo info = getClientInfo(socket);
-        socket->abort();
+        QObject::disconnect(socket, nullptr, this, nullptr);
+        tcpReleaseNow(socket);
         socket->deleteLater();
         emit clientDisconnected(info);
     }
@@ -89,7 +91,7 @@ void QTcpServerManager::disconnectClient(ClientConnId connId)
 {
     if (!m_clients.contains(connId)) return;
     QTcpSocket *socket = m_clients[connId];
-    socket->disconnectFromHost();
+    tcpReleaseNow(socket);
 }
 
 QList<TcpClientInfo> QTcpServerManager::clients() const
@@ -115,7 +117,7 @@ void QTcpServerManager::onNewConnection()
         socket->setParent(this);
         // 超过最大连接数直接断开
         if (m_clients.size() >= m_config.maxConnections) {
-            socket->abort();
+            tcpReleaseNow(socket);
             socket->deleteLater();
             emit errorOccurred(MaxConnectionsReached, "Max connections reached, rejected new client");
             continue;

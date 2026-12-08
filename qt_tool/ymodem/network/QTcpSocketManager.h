@@ -65,11 +65,12 @@ public:
     bool isConnected() const;                               // 是否已经连上
     QHostAddress remoteAddress() const;                     // 当前配置里的对端地址
     quint16 remotePort() const;                             // 当前配置里的对端端口
+    quint16 localPort() const;                              // 已连接套接字实际使用的本地端口
     TcpConfig currentConfig() const;                        // 拷贝一份当前连接参数
 
 public slots:
     void start(const TcpConfig &config);                    // 按完整配置去连，可指定本机地址和本地端口
-    void stop();                                            // 停定时器、abort 套接字、清空队列
+    void stop();                                            // 停定时器、立刻释放套接字、清空队列
 
 signals:
     void dataReceived(const QByteArray &data);              // 对端来了一段数据

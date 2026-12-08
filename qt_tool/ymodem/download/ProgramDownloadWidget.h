@@ -113,7 +113,7 @@ private:
     void runErase();              // 用当前回归材料跑 DA 回归，状态写成擦除
     void runDaRegression();       // 用页面上的私钥和证书链回归到 Open
     void startDaRegression(const QString &title);  // 擦除和回归共用 da_regression.bat
-    void runDaScript(const QString &scriptName, const QStringList &scriptArgs, const QString &title);
+    void runDaScript(const QString &scriptName, const QStringList &scriptArgs, const QString &title);  // 跑指定的 DA 批处理并记下日志
 
     void chooseImage(QLineEdit *edit, const QString &title, const QString &filter,
                      const QStringList &suffixes);  // 只接受这些扩展名

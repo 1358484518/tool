@@ -103,6 +103,8 @@ private:
     void updateRemoteHost(const QHostAddress &host, quint16 port);  // 刷新 lastSeen，没有则加入
     Error mapQtSocketError(QAbstractSocket::SocketError err);  // Qt 错误码转成本类 Error
     void applyConfig(const UdpConfig &config);              // 保存 bind 地址、端口、超时
+    void connectSocketSignals();                            // 把收包和错误信号接到当前套接字
+    void ensureUnboundSocket();                             // 保证套接字未绑定。松不开就丢掉换新的
 
     QUdpSocket *m_socket;
 //    QTimer     *m_recvTimer;

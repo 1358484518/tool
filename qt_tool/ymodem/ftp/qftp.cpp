@@ -484,6 +484,7 @@ static QString decodeFtpText(const QByteArray &bytes)  // 列表和回复：合�
     return QString::fromLocal8Bit(bytes);
 }
 
+/** 把目录时间里的未来日期收成去年，避免 LIST 的月份解析差一年。 */
 static void _q_fixupDateTime(QDateTime *dateTime)
 {
     // Adjust for future tolerance.
@@ -495,6 +496,7 @@ static void _q_fixupDateTime(QDateTime *dateTime)
     }
 }
 
+/** 解析 Unix 风格的 LIST 一行，填进 info。 */
 static void _q_parseUnixDir(const QStringList &tokens, const QString &userName, QUrlInfo *info)
 {
     // Unix style, 7 + 1 entries
@@ -583,6 +585,7 @@ static void _q_parseUnixDir(const QStringList &tokens, const QString &userName, 
     info->setWritable((permissions & QUrlInfo::WriteOther) || ((permissions & QUrlInfo::WriteOwner) && isOwner));
 }
 
+/** 解析 DOS 风格的 LIST 一行，填进 info。 */
 static void _q_parseDosDir(const QStringList &tokens, const QString &userName, QUrlInfo *info)
 {
     // DOS style, 3 + 1 entries

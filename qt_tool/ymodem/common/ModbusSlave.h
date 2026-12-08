@@ -91,7 +91,7 @@ public:
 
 signals:
     void replyReady(const QByteArray &adu);            // 从站回复，由页面发出并显示
-    void masterReady(const QByteArray &adu, bool showLog);  // 主站请求。showLog 为假时不写入接收窗口
+    void masterReady(const QByteArray &adu, bool showLog);  // 主站请求。showLog 为假时不改主站状态行
     void masterDone(bool isRead, bool ok, const QString &reason, int start, const QVector<quint16> &values);  // 主站这一帧的结果。reason 是英文源文
     void slaveWritten(const QMap<int, quint16> &values);  // 从站被写后，地址和对应的新值
 

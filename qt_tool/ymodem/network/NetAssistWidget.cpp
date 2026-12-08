@@ -1,4 +1,5 @@
 #include "NetAssistWidget.h"
+#include "AssistChannel.h"
 #include "FastTextView.h"
 #include "ModbusSlave.h"
 #include "ModbusSlavePanel.h"
@@ -137,6 +138,8 @@ void NetAssistWidget::initUi()
     leftLayout->setContentsMargins(0, 0, 0, 0);
 
     m_editRecv = new FastTextView(leftPanel);
+    m_assist = new AssistChannel(m_editRecv, this);
+    m_editRecv->setLocal8Bit(true);  // 和串口一样按系统编码画文本，折行按字符而不是 UTF-8 字节
     m_editRecv->setStyleSheet(QString::fromLatin1(kEditBorder));
     leftLayout->addWidget(m_editRecv, 2);
 
@@ -178,9 +181,8 @@ void NetAssistWidget::initUi()
 
     // ========== 右侧设置栏 ==========
     auto *rightPanel = new QWidget(this);
-    // 只留完整 IPv4 和端口的宽度，例如 255.255.255.255:65535。
-    rightPanel->setMinimumWidth(240);
-    rightPanel->setMaximumWidth(260);
+    // 和串口设置栏一样宽。
+    rightPanel->setMaximumWidth(220);
     auto *rightLayout = new QVBoxLayout(rightPanel);
     rightLayout->setSpacing(6);
     rightLayout->setContentsMargins(4, 0, 0, 0);
@@ -266,24 +268,35 @@ void NetAssistWidget::initUi()
     m_intervalLabel = new QLabel(tr("Interval:"), m_groupSendSetting);
     intervalRow->addWidget(m_intervalLabel);
     m_spinAutoSendInterval = new QSpinBox(m_groupSendSetting);
-    m_spinAutoSendInterval->setRange(100, 60000);
+    m_spinAutoSendInterval->setRange(10, 60000);
     m_spinAutoSendInterval->setValue(1000);
     m_spinAutoSendInterval->setSuffix(tr("ms"));
-    m_spinAutoSendInterval->setEnabled(false);
+    m_spinAutoSendInterval->setEnabled(true);
     intervalRow->addWidget(m_spinAutoSendInterval, 1);
     sendGrid->addLayout(intervalRow, r, 0, 1, 2);
     r++;
 
     m_checkHexSend = new QCheckBox(tr("Hex Send"), m_groupSendSetting);
     sendGrid->addWidget(m_checkHexSend, r, 0);
-    m_checkAddModbusCrc16 = new QCheckBox(tr("CRC16"), m_groupSendSetting);
+    m_checkAddModbusCrc16 = new QCheckBox(tr("Add CRC16 (Modbus)"), m_groupSendSetting);
     sendGrid->addWidget(m_checkAddModbusCrc16, r, 1);
     r++;
 
-    m_checkAppendCRLF = new QCheckBox(tr("Add CRLF"), m_groupSendSetting);
-    sendGrid->addWidget(m_checkAppendCRLF, r, 0);
+    auto *endRow = new QHBoxLayout();
+    endRow->setSpacing(4);
+    m_lineEndLabel = new QLabel(tr("Line End:"), m_groupSendSetting);
+    endRow->addWidget(m_lineEndLabel);
+    m_lineEnding = new QComboBox(m_groupSendSetting);
+    m_lineEnding->addItem(tr("None"), 0);
+    m_lineEnding->addItem(tr("CR"), 1);
+    m_lineEnding->addItem(tr("LF"), 2);
+    m_lineEnding->addItem(tr("CRLF"), 3);
+    endRow->addWidget(m_lineEnding, 1);
+    sendGrid->addLayout(endRow, r, 0, 1, 2);
+    r++;
+
     m_checkBroadcastSend = new QCheckBox(tr("Broadcast"), m_groupSendSetting);
-    sendGrid->addWidget(m_checkBroadcastSend, r, 1);
+    sendGrid->addWidget(m_checkBroadcastSend, r, 0, 1, 2);
     rightLayout->addWidget(m_groupSendSetting);
 
     rightLayout->addWidget(makeHLine(rightPanel));
@@ -292,6 +305,8 @@ void NetAssistWidget::initUi()
     auto *recvGrid = new QGridLayout(m_groupRecvSetting);
     recvGrid->setSpacing(4);
     recvGrid->setContentsMargins(6, 14, 6, 6);
+    recvGrid->setColumnStretch(0, 1);
+    recvGrid->setColumnStretch(1, 1);
     r = 0;
 
     auto *recvBtnRow = new QHBoxLayout();
@@ -312,20 +327,27 @@ void NetAssistWidget::initUi()
     m_scrollToBottom = new QCheckBox(tr("Auto Scroll"), m_groupRecvSetting);
     m_scrollToBottom->setChecked(true);
     recvGrid->addWidget(m_scrollToBottom, r, 0);
-    m_checkShowRecvAddr = new QCheckBox(tr("Show Addr"), m_groupRecvSetting);
-    recvGrid->addWidget(m_checkShowRecvAddr, r, 1);
+    m_checkWrap = new QCheckBox(tr("Wrap"), m_groupRecvSetting);
+    m_checkWrap->setChecked(true);
+    recvGrid->addWidget(m_checkWrap, r, 1);
     r++;
 
+    m_checkPause = new QCheckBox(tr("Pause Display"), m_groupRecvSetting);
+    recvGrid->addWidget(m_checkPause, r, 0);
     m_checkShowSend = new QCheckBox(tr("Show Send"), m_groupRecvSetting);
     m_checkShowSend->setChecked(true);
-    recvGrid->addWidget(m_checkShowSend, r, 0);
-    m_checkShowDirection = new QCheckBox(tr("Show Dir"), m_groupRecvSetting);
-    recvGrid->addWidget(m_checkShowDirection, r, 1);
+    recvGrid->addWidget(m_checkShowSend, r, 1);
     r++;
 
     m_autoSaveCheck = new QCheckBox(tr("Auto Save"), m_groupRecvSetting);
     m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to net_auto.txt in the log directory"));
-    recvGrid->addWidget(m_autoSaveCheck, r, 0, 1, 2);
+    recvGrid->addWidget(m_autoSaveCheck, r, 0);
+    r++;
+
+    m_checkShowDirection = new QCheckBox(tr("Show Dir"), m_groupRecvSetting);
+    recvGrid->addWidget(m_checkShowDirection, r, 0);
+    m_checkShowRecvAddr = new QCheckBox(tr("Show Addr"), m_groupRecvSetting);
+    recvGrid->addWidget(m_checkShowRecvAddr, r, 1);
     rightLayout->addWidget(m_groupRecvSetting);
 
     m_btnResetCount = new QPushButton(tr("Reset Counter"), rightPanel);
@@ -397,16 +419,21 @@ void NetAssistWidget::retranslateUi()
     m_intervalLabel->setText(tr("Interval:"));
     m_spinAutoSendInterval->setSuffix(tr("ms"));
     m_checkHexSend->setText(tr("Hex Send"));
-    m_checkAddModbusCrc16->setText(tr("CRC16"));
-    m_checkAppendCRLF->setText(tr("Add CRLF"));
+    m_checkAddModbusCrc16->setText(tr("Add CRC16 (Modbus)"));
+    m_lineEndLabel->setText(tr("Line End:"));
     m_checkBroadcastSend->setText(tr("Broadcast"));
+    const QString endings[] = {tr("None"), tr("CR"), tr("LF"), tr("CRLF")};
+    for (int i = 0; i < m_lineEnding->count() && i < 4; ++i)
+        m_lineEnding->setItemText(i, endings[i]);
     m_groupRecvSetting->setTitle(tr("Receive Settings"));
     m_btnSaveLog->setText(tr("Save Log"));
     m_btnClearRecv->setText(tr("Clear Recv"));
     m_checkHexRecv->setText(tr("Hex Disp"));
     m_checkTimestamp->setText(tr("Timestamp"));
     m_scrollToBottom->setText(tr("Auto Scroll"));
+    m_checkWrap->setText(tr("Wrap"));
     m_checkShowRecvAddr->setText(tr("Show Addr"));
+    m_checkPause->setText(tr("Pause Display"));
     m_checkShowSend->setText(tr("Show Send"));
     m_checkShowDirection->setText(tr("Show Dir"));
     m_autoSaveCheck->setText(tr("Auto Save"));
@@ -449,6 +476,7 @@ void NetAssistWidget::initConnect()
 
     // 复选框状态自动同步
     connect(m_checkHexRecv, &QCheckBox::toggled, m_editRecv, &FastTextView::setHexDisplay);
+    connect(m_checkWrap, &QCheckBox::toggled, m_editRecv, &FastTextView::setLineWrap);
     connect(m_checkTimestamp, &QCheckBox::toggled, this, [this](bool checked){
         m_showTimestamp = checked;
         m_editRecv->setShowTimestamp(checked);
@@ -456,17 +484,43 @@ void NetAssistWidget::initConnect()
     connect(m_checkShowRecvAddr, &QCheckBox::toggled, this, [this](bool checked){
         m_showRecvAddr = checked;
     });
+    connect(m_checkShowRecvAddr, &QCheckBox::toggled, m_assist, &AssistChannel::setShowAddress);
     connect(m_checkShowSend, &QCheckBox::toggled, this, [this](bool checked){
         m_showSend = checked;
     });
+    connect(m_checkShowSend, &QCheckBox::toggled, m_assist, &AssistChannel::setShowSend);
     connect(m_checkShowDirection, &QCheckBox::toggled, this, [this](bool checked){
         m_showDirection = checked;
     });
+    connect(m_checkShowDirection, &QCheckBox::toggled, m_assist, &AssistChannel::setShowDirection);
     connect(m_checkAddModbusCrc16, &QCheckBox::toggled, this, [this](bool checked){
         m_addModbusCrc16 = checked;
     });
-    connect(m_checkAppendCRLF, &QCheckBox::toggled, this, [this](bool checked){
-        m_appendCRLF = checked;
+    connect(m_checkAddModbusCrc16, &QCheckBox::toggled, m_assist, &AssistChannel::setAddCrc);
+    connect(m_checkHexSend, &QCheckBox::toggled, m_assist, &AssistChannel::setHexSend);
+    connect(m_checkPause, &QCheckBox::toggled, this, [this](bool checked) {
+        m_paused = checked;
+    });
+    connect(m_checkPause, &QCheckBox::toggled, m_assist, &AssistChannel::setPaused);
+    connect(m_scrollToBottom, &QCheckBox::toggled, m_assist, &AssistChannel::setFollowBottom);
+    connect(m_lineEnding, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        emit sigLineEnding(m_lineEnding->currentData().toInt());
+    });
+    connect(this, &NetAssistWidget::sigLineEnding, m_assist, &AssistChannel::setLineEnding);
+    connect(this, &NetAssistWidget::sigSubmitText, m_assist, &AssistChannel::submitText);
+    connect(this, &NetAssistWidget::sigSubmitBytes, m_assist, &AssistChannel::submitBytes);
+    connect(this, &NetAssistWidget::sigReceive, m_assist, &AssistChannel::receive);
+    connect(this, &NetAssistWidget::sigAutoSave, m_assist, &AssistChannel::setAutoSave);
+    connect(m_assist, &AssistChannel::bytesReady, this, [this](const QByteArray &data, const QString &ip, quint16 port) {
+        emit sigSendData(data, ip, port);
+        m_sendBytes += static_cast<quint64>(data.size());
+        updateCountLabel();
+    });
+    connect(m_assist, &AssistChannel::autoSaveFailed, this, [this](const QString &path) {
+        m_autoSaveCheck->blockSignals(true);
+        m_autoSaveCheck->setChecked(false);
+        m_autoSaveCheck->blockSignals(false);
+        setStatus(QStringLiteral("Cannot open auto-save file: %1").arg(path), QStringLiteral("#f44336"));
     });
     // 广播发送状态自动同步
     connect(m_checkBroadcastSend, &QCheckBox::toggled, this, [this](bool checked){
@@ -479,7 +533,6 @@ void NetAssistWidget::initConnect()
     m_checkShowSend->setChecked(true);
     m_checkShowDirection->setChecked(false);
     m_checkAddModbusCrc16->setChecked(false);
-    m_checkAppendCRLF->setChecked(false);
     m_checkBroadcastSend->setChecked(false);
 }
 
@@ -493,12 +546,12 @@ void NetAssistWidget::onProtocolChanged(int idx)
 void NetAssistWidget::updateProtocolDependentUi()
 {
     const NetProtocol proto = m_cmbProtocol->currentData().value<NetProtocol>();
-    const bool opened = m_btnOpen->isChecked();
     const bool isTcpClient = (proto == NetProtocol::TcpClient);
     const bool canBroadcast = (proto == NetProtocol::Udp || proto == NetProtocol::TcpServer);
-    m_btnConnect->setEnabled(isTcpClient && opened);
-    if (!isTcpClient || !opened)
-        applyConnectButtonStyle(false);
+    // 服务端和 UDP 只留打开。TCP 客户端只留连接，点一次就占用本地端口并连远程。
+    m_btnOpen->setVisible(!isTcpClient);
+    m_btnConnect->setVisible(isTcpClient);
+    m_btnConnect->setEnabled(isTcpClient);
     m_checkBroadcastSend->setEnabled(canBroadcast);
     if (!canBroadcast)
         m_checkBroadcastSend->setChecked(false);
@@ -524,10 +577,7 @@ void NetAssistWidget::updateProtocolDependentUi()
 void NetAssistWidget::onOpenToggled(bool checked)
 {
     if (checked) {
-        m_btnOpen->setText(tr("Close"));
-        m_cmbProtocol->setEnabled(false);
-        m_cmbLocalIp->setEnabled(false);
-        m_spinLocalPort->setEnabled(false);
+        setLocalEndpointLocked(true);
         m_btnSend->setEnabled(true);
         setStatus(QStringLiteral("Starting..."), QStringLiteral("#FF9800"));
         applyOpenButtonStyle(true);
@@ -538,23 +588,13 @@ void NetAssistWidget::onOpenToggled(bool checked)
         const quint16 localPort = static_cast<quint16>(m_spinLocalPort->value());
         emit sigOpenNetwork(proto, localIp, localPort);
 
-        if (proto == NetProtocol::TcpClient) {
-            showClientText(QStringLiteral("Not Connected"));
-        } else if (proto == NetProtocol::TcpServer) {
+        if (proto == NetProtocol::TcpServer)
             showClientText(QStringLiteral("Clients: %1"), 0);
-        } else {
+        else
             showClientText(QStringLiteral("UDP"));
-        }
         updateProtocolDependentUi();
-        // 远程地址已经填好时，打开就要去连。否则状态会停在 Starting...，Connect 也还没发出。
-        if (proto == NetProtocol::TcpClient)
-            onConnectClicked();
     } else {
-        m_btnOpen->setText(tr("Open"));
-        m_cmbProtocol->setEnabled(true);
-        m_cmbLocalIp->setEnabled(true);
-        m_spinLocalPort->setEnabled(true);
-        m_btnConnect->setEnabled(false);
+        setLocalEndpointLocked(false);
         setConnectLatched(false);
         m_btnSend->setEnabled(false);
         m_checkAutoSend->setChecked(false);
@@ -572,6 +612,9 @@ void NetAssistWidget::onOpenToggled(bool checked)
 
 void NetAssistWidget::onConnectClicked()
 {
+    if (m_cmbProtocol->currentData().value<NetProtocol>() != NetProtocol::TcpClient)
+        return;
+
     if (!m_showDisconnect) {
         QString remoteIp;
         quint16 remotePort = 0;
@@ -579,17 +622,34 @@ void NetAssistWidget::onConnectClicked()
             setStatus(QStringLiteral("Invalid address"), QStringLiteral("#f44336"));
             return;
         }
+        setLocalEndpointLocked(true);
+        m_btnSend->setEnabled(true);
+        const QString localIp = m_cmbLocalIp->currentText().split(QLatin1Char(' ')).first();
+        const quint16 localPort = static_cast<quint16>(m_spinLocalPort->value());
+        emit sigOpenNetwork(NetProtocol::TcpClient, localIp, localPort);
         m_manualTcpDisconnect = false;
         emit sigTcpConnect(remoteIp, remotePort);
         setConnectLatched(true);
         setStatus(QStringLiteral("Connecting..."), QStringLiteral("#FF9800"));
+        showClientText(QStringLiteral("Not Connected"));
     } else {
-        m_manualTcpDisconnect = true;
-        emit sigTcpDisconnect();
+        // 断开同时放开本地端口，协议和本地地址可以改。
+        setLocalEndpointLocked(false);
+        m_btnSend->setEnabled(false);
+        m_checkAutoSend->setChecked(false);
         setConnectLatched(false);
         setStatus(QStringLiteral("Disconnected"), QStringLiteral("#f44336"));
         showClientText(QStringLiteral("Not Connected"));
+        m_manualTcpDisconnect = true;
+        emit sigCloseNetwork();
     }
+}
+
+void NetAssistWidget::setLocalEndpointLocked(bool locked)
+{
+    m_cmbProtocol->setEnabled(!locked);
+    m_cmbLocalIp->setEnabled(!locked);
+    m_spinLocalPort->setEnabled(!locked);
 }
 
 void NetAssistWidget::onClearRecv()
@@ -625,7 +685,6 @@ void NetAssistWidget::onSaveLog()
 
 void NetAssistWidget::onAutoSendToggled(bool checked)
 {
-    m_spinAutoSendInterval->setEnabled(checked);
     if (checked) m_timerAutoSend->start(m_spinAutoSendInterval->value());
     else m_timerAutoSend->stop();
 }
@@ -641,19 +700,6 @@ void NetAssistWidget::onSendClicked()
     if (payload.isEmpty())
         return;
 
-    QByteArray data;
-    if (m_checkHexSend->isChecked()) {
-        data = ProtocolUtils::hexStringToBytes(payload);
-        if (m_addModbusCrc16 && !data.isEmpty())
-            data = ProtocolUtils::appendCrc16Modbus(data);
-    } else {
-        data = payload.toUtf8();
-        if (m_appendCRLF)
-            data.append("\r\n");
-    }
-    if (data.isEmpty())
-        return;
-
     QString remoteIp;
     quint16 remotePort = 0;
     if (m_broadcastSend) {
@@ -667,10 +713,7 @@ void NetAssistWidget::onSendClicked()
         }
     }
 
-    emit sigSendData(data, remoteIp, remotePort);
-    m_sendBytes += static_cast<quint64>(data.size());
-    updateCountLabel();
-    appendTrafficLog(true, data, remoteIp, remotePort);
+    emit sigSubmitText(payload, remoteIp, remotePort);
 }
 
 void NetAssistWidget::onConnectAddrChange(QString ip, quint16 port)
@@ -692,29 +735,18 @@ void NetAssistWidget::onIoData(const IoPacket &packet)
 
 void NetAssistWidget::onMasterFrame(const QByteArray &adu, bool showLog)
 {
-    m_quietModbusRx = !showLog;
+    Q_UNUSED(showLog)
+    m_quietModbusRx = false;
     if (!modbusLinkReady() || adu.isEmpty())
         return;
-    emit sigSendData(adu, QString(), 0);
-    m_sendBytes += static_cast<quint64>(adu.size());
-    updateCountLabel();
-    if (!showLog)
-        return;
-    QString stamp = QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs());
-    if (!m_editRecv->isEmpty())
-        stamp.prepend(QLatin1Char('\n'));
-    m_editRecv->addTimestamp(stamp);
-    m_editRecv->addText(QStringLiteral("[TX] "));
-    m_editRecv->addData(adu);
-    if (m_scrollToBottom->isChecked())
-        m_editRecv->scrollToBottom();
+    emit sigSubmitBytes(adu, QString(), 0);
 }
 
 void NetAssistWidget::slotRecvData(QByteArray data, QString fromIp, quint16 fromPort)
 {
     m_recvBytes += data.size();
     updateCountLabel();
-    appendTrafficLog(false, data, fromIp, fromPort);
+    emit sigReceive(data, fromIp, fromPort);
 }
 
 void NetAssistWidget::slotClientConnected(QString ip, quint16 port)
@@ -734,8 +766,10 @@ void NetAssistWidget::slotClientDisconnected(QString ip, quint16 port)
     removeHostAddr(host);
 }
 
-void NetAssistWidget::slotTcpConnected()
+void NetAssistWidget::slotTcpConnected(quint16 localPort)
 {
+    if (localPort != 0)
+        m_spinLocalPort->setValue(localPort);
     m_tcpLinkUp = true;
     updateModbusLink();
     appendLog(tr("TCP connected"), Qt::darkGreen);
@@ -880,33 +914,6 @@ void NetAssistWidget::appendLog(const QString &text, const QColor &color)
         m_editRecv->addText(QStringLiteral("\n"));
     m_editRecv->addTimestamp(QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs()));
     m_editRecv->addText(text + QLatin1Char('\n'));
-    if (m_scrollToBottom->isChecked())
-        m_editRecv->scrollToBottom();
-}
-
-void NetAssistWidget::appendTrafficLog(bool isSend, const QByteArray &data,
-                                       const QString &peer, quint16 port)
-{
-    if (isSend && !m_showSend)
-        return;
-
-    QString stamp = QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs());
-    if (!m_editRecv->isEmpty())
-        stamp.prepend(QLatin1Char('\n'));
-    const bool hasAddr = m_showRecvAddr && !peer.isEmpty();
-    QString prefix;
-    if (m_showDirection)
-        prefix += isSend ? QStringLiteral("[TX]") : QStringLiteral("[RX]");
-    if (hasAddr)
-        prefix += QStringLiteral("[%1:%2]").arg(peer).arg(port);
-    if (!prefix.isEmpty())
-        prefix += QLatin1Char(' ');
-    appendAutoSave(stamp.toUtf8());
-    appendAutoSave(data);
-    m_editRecv->addTimestamp(stamp);
-    if (!prefix.isEmpty())
-        m_editRecv->addText(prefix);
-    m_editRecv->addData(data);
     if (m_scrollToBottom->isChecked())
         m_editRecv->scrollToBottom();
 }
@@ -1071,8 +1078,15 @@ void NetAssistWidget::loadSettings()
     m_checkShowSend->setChecked(settings.value(QStringLiteral("showSend"), true).toBool());
     m_checkShowDirection->setChecked(settings.value(QStringLiteral("showDirection"), false).toBool());
     m_scrollToBottom->setChecked(settings.value(QStringLiteral("scrollBottom"), true).toBool());
+    m_checkWrap->setChecked(settings.value(QStringLiteral("wrap"), true).toBool());
+    m_editRecv->setLineWrap(m_checkWrap->isChecked());
     m_checkAddModbusCrc16->setChecked(settings.value(QStringLiteral("crc16"), false).toBool());
-    m_checkAppendCRLF->setChecked(settings.value(QStringLiteral("crlf"), false).toBool());
+    int lineEnding = settings.value(QStringLiteral("lineEnding"), -1).toInt();
+    if (lineEnding < 0)
+        lineEnding = settings.value(QStringLiteral("crlf"), false).toBool() ? 3 : 0;
+    const int lineIdx = m_lineEnding->findData(lineEnding);
+    if (lineIdx >= 0)
+        m_lineEnding->setCurrentIndex(lineIdx);
     m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), false).toBool());
     m_editSend->setPlainText(settings.value(QStringLiteral("sendText")).toString());
     if (m_modbusPanel)
@@ -1097,8 +1111,9 @@ void NetAssistWidget::saveSettings()
     settings.setValue(QStringLiteral("showSend"), m_checkShowSend->isChecked());
     settings.setValue(QStringLiteral("showDirection"), m_checkShowDirection->isChecked());
     settings.setValue(QStringLiteral("scrollBottom"), m_scrollToBottom->isChecked());
+    settings.setValue(QStringLiteral("wrap"), m_checkWrap->isChecked());
     settings.setValue(QStringLiteral("crc16"), m_checkAddModbusCrc16->isChecked());
-    settings.setValue(QStringLiteral("crlf"), m_checkAppendCRLF->isChecked());
+    settings.setValue(QStringLiteral("lineEnding"), m_lineEnding->currentData());
     settings.setValue(QStringLiteral("autoSave"), m_autoSaveCheck->isChecked());
     settings.setValue(QStringLiteral("sendText"), m_editSend->toPlainText());
     if (m_modbusPanel)
@@ -1147,56 +1162,12 @@ void NetAssistWidget::onModbusReply(const QByteArray &adu)
 {
     if (!modbusLinkReady() || adu.isEmpty())
         return;
-    emit sigSendData(adu, QString(), 0);
-    m_sendBytes += static_cast<quint64>(adu.size());
-    updateCountLabel();
-    // 回复固定标成发送，不跟着“显示发送”开关走。请求本身仍走原来的接收记录。
-    QString stamp = QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs());
-    if (!m_editRecv->isEmpty())
-        stamp.prepend(QLatin1Char('\n'));
-    m_editRecv->addTimestamp(stamp);
-    m_editRecv->addText(QStringLiteral("[TX] "));
-    m_editRecv->addData(adu);
-    if (m_scrollToBottom->isChecked())
-        m_editRecv->scrollToBottom();
+    emit sigSubmitBytes(adu, QString(), 0);
 }
 
 void NetAssistWidget::setAutoSaveEnabled(bool enabled)
 {
-    if (!enabled) {
-        delete m_autoSaveFile;
-        m_autoSaveFile = nullptr;
-        return;
-    }
-    openAutoSave();
-}
-
-bool NetAssistWidget::openAutoSave()
-{
     const QString path = QFileInfo(SettingsWidget::logFilePath(QStringLiteral("net_auto.txt"))).absoluteFilePath();
-    if (m_autoSaveFile && m_autoSaveFile->isOpen() && m_autoSaveFile->fileName() == path)
-        return true;
-    delete m_autoSaveFile;
-    m_autoSaveFile = new QFile(path, this);
-    if (m_autoSaveFile->open(QIODevice::WriteOnly | QIODevice::Append))
-        return true;
-    delete m_autoSaveFile;
-    m_autoSaveFile = nullptr;
-    // 失败时取消勾选，避免每个包都再试一次并刷状态栏。
-    m_autoSaveCheck->blockSignals(true);
-    m_autoSaveCheck->setChecked(false);
-    m_autoSaveCheck->blockSignals(false);
-    setStatus(QStringLiteral("Cannot open auto-save file: %1").arg(path), QStringLiteral("#f44336"));
-    return false;
-}
-
-void NetAssistWidget::appendAutoSave(const QByteArray &bytes)
-{
-    if (!m_autoSaveCheck->isChecked() || bytes.isEmpty())
-        return;
-    if (!openAutoSave())
-        return;
-    m_autoSaveFile->write(bytes);
-    m_autoSaveFile->flush();  // 立刻落盘，方便一边收一边用别的程序打开看
+    emit sigAutoSave(enabled, path);
 }
 

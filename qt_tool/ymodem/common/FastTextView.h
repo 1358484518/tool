@@ -33,13 +33,16 @@ public slots:
     void addTimestamp(const QString &text);           // 追加时间戳文字，不参与十六进制转换
     void addText(const QString &text);                // 追加方向、地址、状态这类文字
     void addData(QByteArray data);                    // 追加收到的原始字节
+    void appendRecord(const QString &prefix, const QByteArray &data, bool followBottom);  // 写一条带时间戳的收发记录。prefix 可为空
+    void appendTraffic(bool isSend, bool showSend, bool paused, const QString &prefix,
+                       const QByteArray &data, bool followBottom);  // 按显示发送和暂停决定要不要把这条画出来
     void clear();                                     // 清空缓冲和屏幕
     void scrollToTop();                               // 滚到数据开头
     void scrollToBottom();                            // 滚到最新数据并跟随
 
 protected:
     void resizeEvent(QResizeEvent *e) override;       // 窗口变了重新算一页该画多少
-    void showEvent(QShowEvent *e) override;           // 第一次显示时画当前页
+    void showEvent(QShowEvent *e) override;           // 每次重新显示都按缓冲重画当前页
     bool eventFilter(QObject *watched, QEvent *event) override;  // 滚轮按字节步进
 
 private slots:
@@ -49,12 +52,13 @@ private slots:
 private:
     int calcReadSize() const;                         // 当前页大约要读多少字节
     void refresh();                                   // 按滚动位置切出一页写进编辑框
-    void schedulePaint();                             // 合并多次 addData，最多每帧画一次
+    void schedulePaint();                             // 合并多次 addData，最多每帧画一次。页面没显示时先不画
     bool isAtBottom() const;                          // 是否贴着底部，决定要不要自动跟随
     int columnCount() const;                          // 当前字体下一屏大约多少列
+    int wrapColumns() const;                          // 勾了自动换行才按窗口折；否则不插入换行
     int rowCount() const;                             // 当前字体下一屏大约多少行
     void invalidateShown();                           // 上次画到编辑框的窗口作废
-    QString formatWindow(int start, int length) const;  // 按当前勾选把这一段画成文字或十六进制
+    QString formatWindow(int start, int length, int startCol = 0, int *endCol = nullptr) const;  // 从 startCol 列接着画。endCol 带回画完后停在第几列
     int lineStartAt(int pos) const;                   // 往前收到这一行的开头，避免从半个字切开
     int kindAt(int logical) const;                    // 这个字节是时间戳、文字还是原始数据
     int pieceIndexAt(int logical) const;              // 逻辑下标落在哪一段
@@ -85,15 +89,17 @@ private:
     bool m_hexDisplay = false;
     bool m_showTimestamp = false;
     bool m_local8Bit = false;
+    bool m_lineWrap = false;                          // 勾了自动换行才按窗口列数折。编辑框自己不折行
     int m_wheelStep = 0;
     int m_shownStart = -1;                            // 编辑框里这段的逻辑起点
     int m_shownLength = 0;
     int m_shownWidth = -1;
-    bool m_shownWrap = true;
+    bool m_shownWrap = false;
     bool m_shownHex = false;
     bool m_shownStamp = false;
     bool m_shownLocal = false;
     bool m_tailShown = false;                         // 编辑框里是最新一屏，新数据可以接着往下补
+    int m_tailCol = 0;                                // 已画出的最后一行停在第几列。新数据接着这里折行
 };
 
 #endif // FASTTEXTVIEW_H

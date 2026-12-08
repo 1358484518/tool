@@ -32,12 +32,14 @@ SOURCES += \
     serial/SerialManager.cpp \
     serial/qxymodem.cpp \
     common/FastTextView.cpp \
+    common/AssistChannel.cpp \
     common/ModbusSlave.cpp \
     common/ModbusSlavePanel.cpp \
     network/NetAssistWidget.cpp \
     network/NetworkWorker.cpp \
     network/QTcpServerManager.cpp \
     network/QTcpSocketManager.cpp \
+    network/TcpRelease.cpp \
     network/QUdpSocketManager.cpp \
     firmware/FirmwareWidget.cpp \
     firmware/EvlinkLoginDialog.cpp \
@@ -80,6 +82,7 @@ HEADERS += \
     serial/SerialManager.h \
     serial/qxymodem.h \
     common/FastTextView.h \
+    common/AssistChannel.h \
     common/ModbusSlave.h \
     common/ModbusSlavePanel.h \
     network/NetAssistWidget.h \
@@ -87,6 +90,7 @@ HEADERS += \
     network/NetworkWorker.h \
     network/QTcpServerManager.h \
     network/QTcpSocketManager.h \
+    network/TcpRelease.h \
     network/QUdpSocketManager.h \
     firmware/FirmwareWidget.h \
     firmware/EvlinkLoginDialog.h \

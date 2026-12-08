@@ -1,4 +1,5 @@
 #include "SerialAssistant.h"
+#include "AssistChannel.h"
 #include "FastTextView.h"
 #include "ModbusSlave.h"
 #include "ModbusSlavePanel.h"
@@ -303,6 +304,7 @@ void SerialAssistant::setupUi()
 
     // Receive area (2/3 height)
     m_receiveText = new FastTextView(m_leftPanel);
+    m_assist = new AssistChannel(m_receiveText, this);
     m_receiveText->setStyleSheet(
         QStringLiteral("QPlainTextEdit { background-color: #ffffff; color: #000000; border: 1px solid #c0c0c0; }"));
     leftLayout->addWidget(m_receiveText, 2);
@@ -528,12 +530,9 @@ void SerialAssistant::setupUi()
     r++;
 
     m_hexSendCheck = new QCheckBox(tr("Hex Send"), m_sendGroup);
-    sendGrid->addWidget(m_hexSendCheck, r, 0, 1, 2);
-    r++;
-
-    // 新增Modbus CRC16选项
+    sendGrid->addWidget(m_hexSendCheck, r, 0);
     m_addCrc16Check = new QCheckBox(tr("Add CRC16 (Modbus)"), m_sendGroup);
-    sendGrid->addWidget(m_addCrc16Check, r, 0, 1, 2);
+    sendGrid->addWidget(m_addCrc16Check, r, 1);
     r++;
 
     auto *endRow = new QHBoxLayout();
@@ -556,6 +555,8 @@ void SerialAssistant::setupUi()
     auto *recvGrid = new QGridLayout(m_recvGroup);
     recvGrid->setSpacing(4);
     recvGrid->setContentsMargins(6, 14, 6, 6);
+    recvGrid->setColumnStretch(0, 1);
+    recvGrid->setColumnStretch(1, 1);
     r = 0;
 
     auto *recvBtnRow = new QHBoxLayout();
@@ -582,9 +583,13 @@ void SerialAssistant::setupUi()
 
     m_pauseCheck = new QCheckBox(tr("Pause Display"), m_recvGroup);
     recvGrid->addWidget(m_pauseCheck, r, 0);
+    m_showSendCheck = new QCheckBox(tr("Show Send"), m_recvGroup);
+    m_showSendCheck->setChecked(true);
+    recvGrid->addWidget(m_showSendCheck, r, 1);
+    r++;
     m_autoSaveCheck = new QCheckBox(tr("Auto Save"), m_recvGroup);
     m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to serial_auto.txt in the log directory"));
-    recvGrid->addWidget(m_autoSaveCheck, r, 1);
+    recvGrid->addWidget(m_autoSaveCheck, r, 0);
     rightLayout->addWidget(m_recvGroup);
 
     // Reset Counter button
@@ -623,7 +628,6 @@ void SerialAssistant::setupUi()
     connect(m_sendBtn, &QPushButton::clicked, this, &SerialAssistant::onSendClicked);
     connect(m_clearReceiveBtn, &QPushButton::clicked, this, [this]() {
         m_receiveText->clear();
-        m_hasRecvData = false;
     });
     connect(m_saveLogBtn, &QPushButton::clicked, this, &SerialAssistant::onSaveLog);
     connect(m_refreshBtn, &QPushButton::clicked, this, [this]() {
@@ -633,6 +637,33 @@ void SerialAssistant::setupUi()
     connect(m_autoSendCheck, &QCheckBox::toggled, this, &SerialAssistant::onAutoSendToggled);
     connect(m_resetCounterBtn, &QPushButton::clicked, this, &SerialAssistant::onResetCounterClicked);
     connect(m_pauseCheck, &QCheckBox::toggled, this, &SerialAssistant::onPauseToggled);
+    connect(m_pauseCheck, &QCheckBox::toggled, m_assist, &AssistChannel::setPaused);
+    connect(m_showSendCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        m_showSend = checked;
+    });
+    connect(m_showSendCheck, &QCheckBox::toggled, m_assist, &AssistChannel::setShowSend);
+    connect(m_hexSendCheck, &QCheckBox::toggled, m_assist, &AssistChannel::setHexSend);
+    connect(m_addCrc16Check, &QCheckBox::toggled, m_assist, &AssistChannel::setAddCrc);
+    connect(m_autoScrollCheck, &QCheckBox::toggled, m_assist, &AssistChannel::setFollowBottom);
+    connect(m_lineEndingCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        emit sigLineEnding(m_lineEndingCombo->currentData().toInt());
+    });
+    connect(this, &SerialAssistant::sigLineEnding, m_assist, &AssistChannel::setLineEnding);
+    connect(this, &SerialAssistant::sigSubmitText, m_assist, &AssistChannel::submitText);
+    connect(this, &SerialAssistant::sigSubmitBytes, m_assist, &AssistChannel::submitBytes);
+    connect(this, &SerialAssistant::sigReceive, m_assist, &AssistChannel::receive);
+    connect(this, &SerialAssistant::sigAutoSave, m_assist, &AssistChannel::setAutoSave);
+    connect(m_assist, &AssistChannel::bytesReady, this, [this](const QByteArray &data, const QString &, quint16) {
+        m_txBytes += static_cast<quint64>(data.size());
+        m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
+        requestSend(data);
+    });
+    connect(m_assist, &AssistChannel::autoSaveFailed, this, [this](const QString &path) {
+        m_autoSaveCheck->blockSignals(true);
+        m_autoSaveCheck->setChecked(false);
+        m_autoSaveCheck->blockSignals(false);
+        showStatusMessage(tr("Cannot open auto-save file: %1").arg(path));
+    });
     connect(m_autoSaveCheck, &QCheckBox::toggled, this, &SerialAssistant::setAutoSaveEnabled);
     connect(m_dtrCheck, &QCheckBox::toggled, this, [this](bool enabled) {
         if (m_serial)
@@ -731,6 +762,7 @@ void SerialAssistant::retranslateUi()
     m_autoScrollCheck->setText(tr("Auto Scroll"));
     m_autoWrapCheck->setText(tr("Wrap"));
     m_pauseCheck->setText(tr("Pause Display"));
+    m_showSendCheck->setText(tr("Show Send"));
     m_autoSaveCheck->setText(tr("Auto Save"));
     m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to serial_auto.txt in the log directory"));
     m_resetCounterBtn->setText(tr("Reset Counter"));
@@ -1020,23 +1052,7 @@ void SerialAssistant::onModbusReply(const QByteArray &adu)
 {
     if (!m_isConnected || adu.isEmpty())
         return;
-    m_txBytes += static_cast<quint64>(adu.size());
-    m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
-    requestSend(adu);
-    // 暂停只停画面，回复仍然发出。发送字节不写进接收自动保存。
-    if (m_paused)
-        return;
-    QString stamp = QLatin1Char('[') + getTimestamp() + QStringLiteral("] ");
-    if (m_hasRecvData)
-        stamp.prepend(QLatin1Char('\n'));
-    m_hasRecvData = true;
-    m_receiveText->addTimestamp(stamp);
-    m_receiveText->addText(QStringLiteral("[TX] "));
-    m_receiveText->addData(adu);
-    if (m_autoScrollCheck->isChecked())
-        m_receiveText->scrollToBottom();
-    else
-        m_receiveText->setFollowBottom(false);
+    emit sigSubmitBytes(adu, QString(), 0);
 }
 
 int SerialAssistant::modbusIdleMs() const
@@ -1055,25 +1071,11 @@ void SerialAssistant::onIoData(const IoPacket &packet)
 
 void SerialAssistant::onMasterFrame(const QByteArray &adu, bool showLog)
 {
-    m_quietModbusRx = !showLog;
+    Q_UNUSED(showLog)
+    m_quietModbusRx = false;
     if (!m_isConnected || adu.isEmpty())
         return;
-    m_txBytes += static_cast<quint64>(adu.size());
-    m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
-    requestSend(adu);
-    if (!showLog || m_paused)
-        return;
-    QString stamp = QLatin1Char('[') + getTimestamp() + QStringLiteral("] ");
-    if (m_hasRecvData)
-        stamp.prepend(QLatin1Char('\n'));
-    m_hasRecvData = true;
-    m_receiveText->addTimestamp(stamp);
-    m_receiveText->addText(QStringLiteral("[TX] "));
-    m_receiveText->addData(adu);
-    if (m_autoScrollCheck->isChecked())
-        m_receiveText->scrollToBottom();
-    else
-        m_receiveText->setFollowBottom(false);
+    emit sigSubmitBytes(adu, QString(), 0);
 }
 
 void SerialAssistant::appendReceivedData(const QByteArray &data)
@@ -1083,23 +1085,7 @@ void SerialAssistant::appendReceivedData(const QByteArray &data)
 
     m_rxBytes += static_cast<quint64>(data.size());
     m_rxCountLabel->setText(tr("R: %1 B").arg(m_rxBytes));
-
-    QString stamp = QLatin1Char('[') + getTimestamp() + QStringLiteral("] ");
-    if (m_hasRecvData)
-        stamp.prepend(QLatin1Char('\n'));
-    m_hasRecvData = true;
-    const QByteArray stampBytes = stamp.toUtf8();
-    // 暂停只停画面。自动保存仍写时间戳和原始字节。
-    appendAutoSave(stampBytes);
-    appendAutoSave(data);
-    if (m_paused)
-        return;
-    m_receiveText->addTimestamp(stamp);
-    m_receiveText->addData(data);
-    if (m_autoScrollCheck->isChecked())
-        m_receiveText->scrollToBottom();
-    else
-        m_receiveText->setFollowBottom(false);
+    emit sigReceive(data, QString(), 0);
 }
 
 void SerialAssistant::showStatusMessage(const QString &message, int timeout)
@@ -1151,12 +1137,7 @@ void SerialAssistant::onSendClicked()
 {
     QString sendStr = m_sendText->toPlainText();
     if (sendStr.isEmpty()) return;
-    QByteArray data = processSendData(sendStr);
-    if (!data.isEmpty()) {
-        m_txBytes += data.size();
-        m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
-        requestSend(data);
-    }
+    emit sigSubmitText(sendStr, QString(), 0);
 }
 
 void SerialAssistant::onAutoSendToggled(bool enabled)
@@ -1256,6 +1237,7 @@ void SerialAssistant::onMultiSendImportCsv(QString fileName)
     importCsvFile(fileName, true);
 }
 
+/** 列表导入导出用 UTF-8，避免中文备注乱码。 */
 static void setCsvCodec(QTextStream &stream)
 {
     if (QTextCodec *codec = QTextCodec::codecForName("GBK"))
@@ -1353,12 +1335,12 @@ void SerialAssistant::onMultiSendSelected()
 {
     if (!m_isConnected) return;
     int interval = m_multiSendIntervalSpin->value();
-    QList<QByteArray> commandsToSend;
+    QStringList commandsToSend;
 
     for (int i = 0; i < m_multiSendTable->rowCount(); i++) {
         if (m_multiSendTable->item(i, 0)->checkState() == Qt::Checked) {
             QString cmd = m_multiSendTable->item(i, 2)->text();
-            if (!cmd.trimmed().isEmpty()) commandsToSend << processSendData(cmd);
+            if (!cmd.trimmed().isEmpty()) commandsToSend << cmd;
         }
     }
     if (commandsToSend.isEmpty()) {
@@ -1368,42 +1350,14 @@ void SerialAssistant::onMultiSendSelected()
 
     int delay = 0;
     for (int i = 0; i < commandsToSend.size(); i++) {
-        QByteArray data = commandsToSend.at(i);
-        QTimer::singleShot(delay, this, [this, data]() {
-            if (m_isConnected) {
-                m_txBytes += data.size();
-                m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
-                requestSend(data);
-            }
+        const QString cmd = commandsToSend.at(i);
+        QTimer::singleShot(delay, this, [this, cmd]() {
+            if (m_isConnected)
+                emit sigSubmitText(cmd, QString(), 0);
         });
         delay += interval;
     }
     showStatusMessage(tr("Sending %1 commands...").arg(commandsToSend.size()));
-}
-
-QByteArray SerialAssistant::processSendData(const QString &text)
-{
-    QByteArray data;
-    if (m_hexSendCheck->isChecked()) {
-        data = ProtocolUtils::hexStringToBytes(text);
-    } else {
-        data = text.toLocal8Bit();
-        switch (m_lineEndingCombo->currentData().toInt()) {
-        case 1: data.append('\r'); break;
-        case 2: data.append('\n'); break;
-        case 3: data.append("\r\n"); break;
-        default: break;
-        }
-    }
-
-    if (m_addCrc16Check->isChecked() && !data.isEmpty())
-        data = ProtocolUtils::appendCrc16Modbus(data);
-    return data;
-}
-
-QString SerialAssistant::getTimestamp() const
-{
-    return ProtocolUtils::timestampMs();
 }
 
 // YModem发送按钮点击
@@ -1430,21 +1384,15 @@ void SerialAssistant::onDoubleSendSelected(int row, int column)
     if(1==column){
         if (!m_isConnected) return;
 
-        QByteArray commandsToSend;
         QString cmd = m_multiSendTable->item(row, column + 1)->text();
-        if (!cmd.trimmed().isEmpty()) commandsToSend = processSendData(cmd);
-
-        if (commandsToSend.isEmpty()) {
+        if (cmd.trimmed().isEmpty()) {
             showStatusMessage(tr("No checked commands to send"));
             return;
         }
 
-        QTimer::singleShot(0, this, [this, commandsToSend]() {
-            if (m_isConnected) {
-                m_txBytes += commandsToSend.size();
-                m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
-                requestSend(commandsToSend);
-            }
+        QTimer::singleShot(0, this, [this, cmd]() {
+            if (m_isConnected)
+                emit sigSubmitText(cmd, QString(), 0);
         });
 
         showStatusMessage(tr("Sending command..."));
@@ -1501,10 +1449,12 @@ void SerialAssistant::loadSettings()
     m_hexReceiveCheck->setChecked(settings.value(QStringLiteral("hexRecv"), false).toBool());
     m_timestampCheck->setChecked(settings.value(QStringLiteral("timestamp"), false).toBool());
     m_autoWrapCheck->setChecked(settings.value(QStringLiteral("wrap"), true).toBool());
+    m_receiveText->setLineWrap(m_autoWrapCheck->isChecked());
     m_autoScrollCheck->setChecked(settings.value(QStringLiteral("autoScroll"), true).toBool());
     m_autoReconnectCheck->setChecked(settings.value(QStringLiteral("autoReconnect"), true).toBool());
     m_addCrc16Check->setChecked(settings.value(QStringLiteral("crc16"), false).toBool());
     m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), false).toBool());
+    m_showSendCheck->setChecked(settings.value(QStringLiteral("showSend"), true).toBool());
     m_sendText->setPlainText(settings.value(QStringLiteral("sendText")).toString());
     if (m_modbusPanel)
         m_modbusPanel->load(settings);
@@ -1536,6 +1486,7 @@ void SerialAssistant::saveSettings()
     settings.setValue(QStringLiteral("autoReconnect"), m_autoReconnectCheck->isChecked());
     settings.setValue(QStringLiteral("crc16"), m_addCrc16Check->isChecked());
     settings.setValue(QStringLiteral("autoSave"), m_autoSaveCheck->isChecked());
+    settings.setValue(QStringLiteral("showSend"), m_showSendCheck->isChecked());
     settings.setValue(QStringLiteral("sendText"), m_sendText->toPlainText());
     if (m_modbusPanel)
         m_modbusPanel->save(settings);
@@ -1546,33 +1497,8 @@ void SerialAssistant::saveSettings()
 
 void SerialAssistant::setAutoSaveEnabled(bool enabled)
 {
-    if (!enabled) {
-        flushUiPending();
-        delete m_autoSaveFile;
-        m_autoSaveFile = nullptr;
-        m_autoSavePending = 0;
-        return;
-    }
-    openAutoSave();
-}
-
-bool SerialAssistant::openAutoSave()
-{
     const QString path = QFileInfo(SettingsWidget::logFilePath(QStringLiteral("serial_auto.txt"))).absoluteFilePath();
-    if (m_autoSaveFile && m_autoSaveFile->isOpen() && m_autoSaveFile->fileName() == path)
-        return true;
-    delete m_autoSaveFile;
-    m_autoSaveFile = new QFile(path, this);
-    if (m_autoSaveFile->open(QIODevice::WriteOnly | QIODevice::Append))
-        return true;
-    delete m_autoSaveFile;
-    m_autoSaveFile = nullptr;
-    // 失败时取消勾选，避免每个字节都再试一次并刷状态栏。
-    m_autoSaveCheck->blockSignals(true);
-    m_autoSaveCheck->setChecked(false);
-    m_autoSaveCheck->blockSignals(false);
-    showStatusMessage(tr("Cannot open auto-save file: %1").arg(path));
-    return false;
+    emit sigAutoSave(enabled, path);
 }
 
 void SerialAssistant::scheduleUiFlush()
@@ -1585,24 +1511,4 @@ void SerialAssistant::flushUiPending()
 {
     if (m_rxCountLabel)
         m_rxCountLabel->setText(tr("R: %1 B").arg(m_rxBytes));
-    if (m_autoSaveFile && m_autoSavePending > 0) {
-        m_autoSaveFile->flush();
-        m_autoSavePending = 0;
-    }
-}
-
-void SerialAssistant::appendAutoSave(const QByteArray &bytes)
-{
-    if (!m_autoSaveCheck->isChecked() || bytes.isEmpty())
-        return;
-    if (!openAutoSave())
-        return;
-    m_autoSaveFile->write(bytes);
-    m_autoSavePending += bytes.size();
-    if (m_autoSavePending >= 64 * 1024) {
-        m_autoSaveFile->flush();
-        m_autoSavePending = 0;
-        return;
-    }
-    scheduleUiFlush();
 }

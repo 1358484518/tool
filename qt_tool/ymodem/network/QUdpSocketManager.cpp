@@ -20,6 +20,7 @@ QUdpSocketManager::QUdpSocketManager(QObject *parent)
     qRegisterMetaType<QUdpSocketManager::Error>("QUdpSocketManager::Error");
 
     m_socket = new QUdpSocket(this);
+    connectSocketSignals();
 //    m_recvTimer = new QTimer(this);
     m_sendTimer = new QTimer(this);
     m_reconnectTimer = new QTimer(this);
@@ -32,13 +33,6 @@ QUdpSocketManager::QUdpSocketManager(QObject *parent)
     m_reconnectTimer->setSingleShot(true);
     m_hostCleanupTimer->setInterval(60000);
 
-    connect(m_socket, &QUdpSocket::readyRead, this, &QUdpSocketManager::onReadyRead);
-#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-    connect(m_socket, &QAbstractSocket::errorOccurred, this, &QUdpSocketManager::onSocketError);
-#else
-    connect(m_socket, QOverload<QAbstractSocket::SocketError>::of(&QAbstractSocket::error),
-            this, &QUdpSocketManager::onSocketError);
-#endif
 //    connect(m_recvTimer, &QTimer::timeout, this, &QUdpSocketManager::processRecv);
     connect(m_sendTimer, &QTimer::timeout, this, &QUdpSocketManager::processSendQueue);
     connect(m_reconnectTimer, &QTimer::timeout, this, &QUdpSocketManager::doReconnect);
@@ -78,11 +72,9 @@ void QUdpSocketManager::stop()
     m_sendTimer->stop();
     m_hostCleanupTimer->stop();
     m_sendQueue.clear();
-    // 先标 Stopped，避免 close/abort 触发的 error 又把重连定时器拉起来。
+    // 先标 Stopped，避免松开套接字时的 error 又把重连定时器拉起来。
     setState(Stopped);
-    if (m_socket->state() != QAbstractSocket::UnconnectedState) {
-        m_socket->abort();
-    }
+    ensureUnboundSocket();
 }
 
 void QUdpSocketManager::sendTo(const QByteArray &data, const QHostAddress &host, quint16 port)
@@ -252,14 +244,39 @@ void QUdpSocketManager::processSendQueue()
     }
 }
 
+void QUdpSocketManager::connectSocketSignals()
+{
+    connect(m_socket, &QUdpSocket::readyRead, this, &QUdpSocketManager::onReadyRead);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    connect(m_socket, &QAbstractSocket::errorOccurred, this, &QUdpSocketManager::onSocketError);
+#else
+    connect(m_socket, QOverload<QAbstractSocket::SocketError>::of(&QAbstractSocket::error),
+            this, &QUdpSocketManager::onSocketError);
+#endif
+}
+
+void QUdpSocketManager::ensureUnboundSocket()
+{
+    if (!m_socket || m_socket->state() == QAbstractSocket::UnconnectedState)
+        return;
+
+    // 先拆信号，避免 abort 又把重连定时器拉起来。
+    QObject::disconnect(m_socket, nullptr, this, nullptr);
+    m_socket->abort();
+    if (m_socket->state() != QAbstractSocket::UnconnectedState)
+        m_socket->close();
+    // Qt 仍认为没松开时，删掉这只套接字，析构才会把端口交还给系统。
+    if (m_socket->state() != QAbstractSocket::UnconnectedState) {
+        delete m_socket;
+        m_socket = new QUdpSocket(this);
+    }
+    connectSocketSignals();
+}
+
 void QUdpSocketManager::doReconnect()
 {
     if (m_state == Stopped) return;
-    if (m_socket->state() != QAbstractSocket::UnconnectedState) {
-        m_socket->abort();
-    }
-    if (m_socket->state() != QAbstractSocket::UnconnectedState)
-        return;
+    ensureUnboundSocket();
 
     bool ok = m_socket->bind(m_config.bindAddress, m_config.listenPort);
 #ifdef Q_OS_WIN

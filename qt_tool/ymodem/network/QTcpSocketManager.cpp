@@ -1,4 +1,5 @@
 #include "QTcpSocketManager.h"
+#include "TcpRelease.h"
 #include <QTcpSocket>
 #include <QTimer>
 
@@ -61,8 +62,7 @@ void QTcpSocketManager::stop()
     if (m_socket) {
         // 先断开信号，避免 abort 触发 disconnected/error 再次 schedule 重连。
         QObject::disconnect(m_socket, nullptr, this, nullptr);
-        if (m_socket->state() != QAbstractSocket::UnconnectedState)
-            m_socket->abort();
+        tcpReleaseNow(m_socket);
     }
     m_reconnectTimer->stop();
 }
@@ -92,6 +92,10 @@ QTcpSocketManager::State QTcpSocketManager::state() const { return m_state; }
 bool QTcpSocketManager::isConnected() const { return m_state == Connected && m_socket && m_socket->state() == QAbstractSocket::ConnectedState; }
 QHostAddress QTcpSocketManager::remoteAddress() const { return m_config.remoteAddress; }
 quint16 QTcpSocketManager::remotePort() const { return m_config.remotePort; }
+quint16 QTcpSocketManager::localPort() const
+{
+    return m_socket ? m_socket->localPort() : 0;
+}
 TcpConfig QTcpSocketManager::currentConfig() const { return m_config; }
 
 void QTcpSocketManager::onReadyRead()
@@ -109,7 +113,7 @@ void QTcpSocketManager::onSocketError(QAbstractSocket::SocketError err)
     m_connectTimer->stop();
     if (m_socket->state() != QAbstractSocket::ConnectedState) {
         setState(Reconnecting);
-        m_socket->abort();
+        tcpReleaseNow(m_socket);
         if (!m_reconnectTimer->isActive()) {
             m_reconnectTimer->start(m_config.reconnectMs);
         }
@@ -175,7 +179,7 @@ void QTcpSocketManager::onConnectTimeout()
     if (m_state != Connecting || !m_socket) return;
 
     emit errorOccurred(ConnectionTimeout, "Connection timed out");
-    m_socket->abort();
+    tcpReleaseNow(m_socket);
     setState(Reconnecting);
     m_reconnectTimer->start(m_config.reconnectMs);
 }
@@ -184,7 +188,7 @@ void QTcpSocketManager::recreateSocket()
 {
     if (m_socket) {
         QObject::disconnect(m_socket, nullptr, this, nullptr);
-        m_socket->abort();
+        tcpReleaseNow(m_socket);
         delete m_socket;
         m_socket = nullptr;
     }
@@ -231,7 +235,7 @@ void QTcpSocketManager::doReconnect()
                 || addr == QHostAddress::AnyIPv6 || addr == QHostAddress::Broadcast) {
             addr = QHostAddress::AnyIPv4;
         }
-        if (!m_socket->bind(addr, m_config.bindPort)) {
+        if (!m_socket->bind(addr, m_config.bindPort, QAbstractSocket::ReuseAddressHint)) {
             const QAbstractSocket::SocketError err = m_socket->error();
             const bool portError = m_config.bindPort != 0
                 && (err == QAbstractSocket::AddressInUseError

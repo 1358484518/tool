@@ -2,13 +2,20 @@
 
 #include <QHostInfo>
 
+static const int kRxHoldMs = 16;                 // 和串口 readBufferTimeoutMs 一样
+static const int kRxHoldMaxBytes = 256 * 1024;   // 和串口接收缓冲上限一样，满了先交出去
+
 NetworkWorker::NetworkWorker(QObject *parent)
     : IoSource(parent)
 {
+    m_rxHoldTimer = new QTimer(this);
+    m_rxHoldTimer->setSingleShot(true);
+    connect(m_rxHoldTimer, &QTimer::timeout, this, &NetworkWorker::flushRxHold);
 }
 
 NetworkWorker::~NetworkWorker()
 {
+    flushRxHold();
     cleanupCurrentNet();
 }
 
@@ -67,6 +74,7 @@ void NetworkWorker::slotOpenNetwork(NetProtocol proto, QString localIp, quint16 
 
 void NetworkWorker::slotCloseNetwork()
 {
+    flushRxHold();
     cleanupCurrentNet();
     m_currentProto = static_cast<NetProtocol>(-1);
     emit sigStateText("Closed");
@@ -151,11 +159,55 @@ bool NetworkWorker::writeIoData(const IoPacket &packet)
     return false;
 }
 
-void NetworkWorker::forwardPayload(IoPacket::Channel channel, const QByteArray &data,
-                                  const QString &peer, quint16 port)
+void NetworkWorker::emitPayload(IoPacket::Channel channel, const QByteArray &data,
+                                const QString &peer, quint16 port)
 {
     emit sigRecvData(data, peer, port);
     emitIoData(IoPacket::fromNetwork(channel, data, peer, port));
+}
+
+void NetworkWorker::holdTcpPayload(IoPacket::Channel channel, const QByteArray &data,
+                                   const QString &peer, quint16 port)
+{
+    const QString key = peer + QLatin1Char(':') + QString::number(port);
+    RxHold &hold = m_rxHold[key];
+    if (hold.data.isEmpty()) {
+        hold.channel = channel;
+        hold.peer = peer;
+        hold.port = port;
+    }
+    hold.data.append(data);
+    if (hold.data.size() >= kRxHoldMaxBytes) {
+        const RxHold ready = hold;
+        m_rxHold.remove(key);
+        emitPayload(ready.channel, ready.data, ready.peer, ready.port);
+        return;
+    }
+    // 已经在等这次打包就不要重新计时。连续来数据时，重开定时器会一直等不到空档。
+    if (!m_rxHoldTimer->isActive())
+        m_rxHoldTimer->start(kRxHoldMs);
+}
+
+void NetworkWorker::flushRxHold()
+{
+    const QHash<QString, RxHold> pending = m_rxHold;
+    m_rxHold.clear();
+    for (auto it = pending.constBegin(); it != pending.constEnd(); ++it) {
+        if (!it->data.isEmpty())
+            emitPayload(it->channel, it->data, it->peer, it->port);
+    }
+}
+
+void NetworkWorker::forwardPayload(IoPacket::Channel channel, const QByteArray &data,
+                                  const QString &peer, quint16 port)
+{
+    if (data.isEmpty())
+        return;
+    // UDP 一包就是一条。TCP 是字节流，和串口一样先粘 16 毫秒再交给界面。
+    if (channel == IoPacket::Udp)
+        emitPayload(channel, data, peer, port);
+    else
+        holdTcpPayload(channel, data, peer, port);
 }
 
 void NetworkWorker::sendToTcpClient(const QByteArray &data, const QString &remoteIp, quint16 remotePort)
@@ -206,6 +258,7 @@ void NetworkWorker::onTcpServerClientConnected(const TcpClientInfo &client)
 void NetworkWorker::onTcpServerClientDisconnected(const TcpClientInfo &client)
 {
     if (!m_tcpServer) return;
+    flushRxHold();
     emit sigClientDisconnected(client.peerAddress.toString(), client.peerPort);
     emit sigClientCount(m_tcpServer->clients().size());
 }
@@ -237,12 +290,13 @@ void NetworkWorker::onTcpServerState(QTcpServerManager::State state)
 void NetworkWorker::onTcpClientConnected()
 {
     if (!m_tcpClient) return;
-    emit sigTcpConnected();
+    emit sigTcpConnected(m_tcpClient->localPort());
 }
 
 void NetworkWorker::onTcpClientDisconnected()
 {
     if (!m_tcpClient) return;
+    flushRxHold();
     emit sigTcpDisconnected();
 }
 

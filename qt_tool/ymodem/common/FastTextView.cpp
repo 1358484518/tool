@@ -1,4 +1,5 @@
 #include "FastTextView.h"
+#include "ProtocolUtils.h"
 
 #include <QFont>
 #include <QHBoxLayout>
@@ -7,6 +8,7 @@
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QTextCursor>
+#include <QTextOption>
 #include <QTimer>
 #include <QWheelEvent>
 #include <cstring>
@@ -19,6 +21,7 @@ static const quint8 kPieceTime = 1;
 static const quint8 kPieceText = 2;
 static const quint8 kPieceData = 3;
 
+/** 把 UTF-8 字节按列宽折进 text。不从半个汉字切开。 */
 static void appendUtf8Text(QString *text, const char *ptr, int length, int *col, int maxCols)
 {
     int i = 0;
@@ -64,6 +67,7 @@ static void appendUtf8Text(QString *text, const char *ptr, int length, int *col,
     }
 }
 
+/** 按系统本地编码把字节折进 text。 */
 static void appendLocalText(QString *text, const QByteArray &bytes, int *col, int maxCols)
 {
     const QString decoded = QString::fromLocal8Bit(bytes);
@@ -83,6 +87,7 @@ static void appendLocalText(QString *text, const QByteArray &bytes, int *col, in
     }
 }
 
+/** 把原始字节画成空格分隔的大写十六进制。 */
 static void appendHexText(QString *text, const char *ptr, int length, int *col, int maxCols)
 {
     static const char hexTable[] = "0123456789ABCDEF";
@@ -115,7 +120,9 @@ FastTextView::FastTextView(QWidget *parent)
     m_edit->setUndoRedoEnabled(false);
     m_edit->setMaximumBlockCount(0);
     m_edit->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_edit->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    // 编辑框始终不自己折行。折不折只看自动换行勾选，串口和网络同一条路径。
+    m_edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_edit->setWordWrapMode(QTextOption::NoWrap);
 
     m_scroll = new QScrollBar(Qt::Vertical, this);
     lay->addWidget(m_edit, 1);
@@ -135,7 +142,9 @@ FastTextView::FastTextView(QWidget *parent)
 
 void FastTextView::setLineWrap(bool wrap)
 {
-    m_edit->setLineWrapMode(wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+    m_lineWrap = wrap;
+    m_edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_edit->setWordWrapMode(QTextOption::NoWrap);
     refresh();
 }
 
@@ -363,6 +372,29 @@ void FastTextView::addData(QByteArray data)
     appendPiece(data, kPieceData);
 }
 
+void FastTextView::appendTraffic(bool isSend, bool showSend, bool paused, const QString &prefix,
+                                 const QByteArray &data, bool followBottom)
+{
+    // 暂停只停画面。发送还要看显示发送。空数据不画。
+    if (paused || data.isEmpty() || (isSend && !showSend))
+        return;
+    appendRecord(prefix, data, followBottom);
+}
+
+void FastTextView::appendRecord(const QString &prefix, const QByteArray &data, bool followBottom)
+{
+    // 不在包和包之间另加换行。换行只来自数据里的换行，或勾了自动换行后的窗口折行。
+    addTimestamp(QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs()));
+    if (!prefix.isEmpty())
+        addText(prefix);
+    if (!data.isEmpty())
+        addData(data);
+    if (followBottom)
+        scrollToBottom();
+    else
+        setFollowBottom(false);
+}
+
 void FastTextView::clear()
 {
     m_head = 0;
@@ -403,7 +435,7 @@ bool FastTextView::isAtBottom() const
 
 void FastTextView::schedulePaint()
 {
-    if (!m_inited)
+    if (!m_inited || !isVisible())
         return;
     if (!m_paintTimer->isActive())
         m_paintTimer->start();
@@ -411,7 +443,7 @@ void FastTextView::schedulePaint()
 
 void FastTextView::flushPendingPaint()
 {
-    if (!m_inited)
+    if (!m_inited || !isVisible())
         return;
     const int readSize = calcReadSize();
     m_scroll->blockSignals(true);
@@ -449,6 +481,13 @@ int FastTextView::columnCount() const
     return qMax(8, width / charW);
 }
 
+int FastTextView::wrapColumns() const
+{
+    if (m_lineWrap)
+        return qMax(1, columnCount());
+    return 100000;
+}
+
 int FastTextView::rowCount() const
 {
     const int lineH = qMax(1, QFontMetrics(m_edit->font()).lineSpacing());
@@ -464,12 +503,12 @@ void FastTextView::invalidateShown()
     m_shownLength = 0;
     m_shownWidth = -1;
     m_tailShown = false;
+    m_tailCol = 0;
 }
 
 int FastTextView::calcReadSize() const
 {
-    const bool wrap = m_edit->lineWrapMode() == QPlainTextEdit::WidgetWidth;
-    const int cols = wrap ? columnCount() : qMin(2048, qMax(columnCount(), 256));
+    const int cols = wrapColumns();
     const int chars = qBound(64, rowCount() * cols, kMaxShownChars);
     if (m_hexDisplay)
         return qMax(16, chars / 3);
@@ -501,22 +540,24 @@ const QByteArray &FastTextView::getData() const
 void FastTextView::resizeEvent(QResizeEvent *e)
 {
     QWidget::resizeEvent(e);
+    // 页签藏着时宽度可能是 0，这时重画会把已显示的范围记错。
+    if (!isVisible())
+        return;
     refresh();
 }
 
 void FastTextView::showEvent(QShowEvent *e)
 {
     QWidget::showEvent(e);
-    if (!m_inited) {
-        m_inited = true;
-        refresh();
-    }
+    // 页签切走时编辑框里的字会被清掉，缓冲还在。回来按缓冲整屏重画。
+    m_inited = true;
+    invalidateShown();
+    refresh();
 }
 
 int FastTextView::lineStartAt(int pos) const
 {
-    const bool wrap = m_edit->lineWrapMode() == QPlainTextEdit::WidgetWidth;
-    const int maxCols = wrap ? columnCount() : qMin(2048, qMax(columnCount(), 256));
+    const int maxCols = wrapColumns();
     int col = 0;
     int i = pos;
     while (i > 0 && col < maxCols) {
@@ -541,16 +582,18 @@ int FastTextView::lineStartAt(int pos) const
     return i;
 }
 
-QString FastTextView::formatWindow(int start, int length) const
+QString FastTextView::formatWindow(int start, int length, int startCol, int *endCol) const
 {
-    if (length <= 0 || start < 0 || start >= m_count)
+    if (length <= 0 || start < 0 || start >= m_count) {
+        if (endCol)
+            *endCol = startCol;
         return QString();
+    }
     const int end = qMin(m_count, start + length);
-    const bool wrap = m_edit->lineWrapMode() == QPlainTextEdit::WidgetWidth;
-    const int maxCols = qMax(1, wrap ? columnCount() : qMin(2048, qMax(columnCount(), 256)));
+    const int maxCols = wrapColumns();
     QString text;
     text.reserve(qMin(length * (m_hexDisplay ? 3 : 1) + 8, kMaxShownChars + 8));
-    int col = 0;
+    int col = startCol;
     for (int index = pieceIndexAt(start); index < m_pieces.size(); ++index) {
         const Piece &piece = m_pieces.at(index);
         if (piece.start >= end)
@@ -569,6 +612,8 @@ QString FastTextView::formatWindow(int start, int length) const
         else
             appendUtf8Text(&text, slice.constData(), slice.size(), &col, maxCols);
     }
+    if (endCol)
+        *endCol = col;
     return text;
 }
 
@@ -581,7 +626,7 @@ void FastTextView::onScroll(int byteOffset)
     }
 
     const int budget = calcReadSize();
-    const bool wrap = m_edit->lineWrapMode() == QPlainTextEdit::WidgetWidth;
+    const bool wrap = m_lineWrap;
     const int rows = rowCount() + 1;
     const int anchor = m_followBottom ? qMax(0, m_count - budget) : qBound(0, byteOffset, m_count);
     int start = anchor > 0 ? lineStartAt(anchor) : 0;
@@ -597,7 +642,10 @@ void FastTextView::onScroll(int byteOffset)
     if (m_followBottom && m_tailShown && shownEnd >= 0 && shownEnd <= m_count && sameMode) {
         const int extra = m_count - shownEnd;
         if (extra > 0) {
-            const QString added = formatWindow(shownEnd, extra);
+            // 接着上一行已经用掉的列数折。从 0 重数的话，短于窗口的新数据不会再换行。
+            int endCol = m_tailCol;
+            const QString added = formatWindow(shownEnd, extra, m_tailCol, &endCol);
+            m_tailCol = endCol;
             m_edit->setMaximumBlockCount(qMax(8, rows + 2));
             QTextCursor cursor(m_edit->document());
             cursor.movePosition(QTextCursor::End);
@@ -610,7 +658,8 @@ void FastTextView::onScroll(int byteOffset)
     if (start == m_shownStart && length == m_shownLength && sameMode && m_tailShown == m_followBottom)
         return;
 
-    const QString showText = formatWindow(start, length);
+    int endCol = 0;
+    const QString showText = formatWindow(start, length, 0, &endCol);
     m_edit->setUpdatesEnabled(false);
     m_edit->setMaximumBlockCount(m_followBottom ? qMax(8, rows + 2) : 0);
     m_edit->setPlainText(showText);
@@ -626,6 +675,7 @@ void FastTextView::onScroll(int byteOffset)
     m_shownStamp = m_showTimestamp;
     m_shownLocal = m_local8Bit;
     m_tailShown = m_followBottom;
+    m_tailCol = endCol;
 
     if (m_scroll->maximum() > 0 && m_scroll->value() + budget > m_scroll->maximum())
         m_wheelStep = qMax(1, m_scroll->maximum() - m_scroll->value());

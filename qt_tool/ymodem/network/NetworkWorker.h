@@ -2,6 +2,8 @@
 #define NETWORKWORKER_H
 
 #include <QObject>
+#include <QHash>
+#include <QTimer>
 #include "common/IoData.h"
 #include "NetCommon.h"
 #include "QUdpSocketManager.h"
@@ -31,7 +33,7 @@ signals:
     void sigRecvData(QByteArray data, QString fromIp, quint16 fromPort);  // 原始收包，给旧 UI 用
     void sigClientConnected(QString ip, quint16 port);   // TCP 服务端新连接
     void sigClientDisconnected(QString ip, quint16 port); // TCP 服务端连接断开
-    void sigTcpConnected();                             // TCP 客户端已连接
+    void sigTcpConnected(quint16 localPort);            // TCP 客户端已连接，带上实际本地端口
     void sigTcpDisconnected();                          // TCP 客户端已断开
     void sigError(QString errStr);                      // 把 Manager 错误转成字符串给 UI
     void sigStateText(QString text);                    // Listening / Connecting 等给人看的状态
@@ -44,7 +46,7 @@ private slots:
     void onTcpServerError(QTcpServerManager::Error err, const QString &errStr);  // 服务端错误转发给 UI
     void onTcpServerState(QTcpServerManager::State state);              // listen 状态变成文字
 
-    void onTcpClientConnected();                        // 客户端连上，通知 UI
+    void onTcpClientConnected();                        // 客户端连上，把实际本地端口通知 UI
     void onTcpClientDisconnected();                     // 客户端断开，通知 UI
     void onTcpClientData(const QByteArray &data);       // 客户端收到对端数据
     void onTcpClientError(QTcpSocketManager::Error err, const QString &errStr);  // 客户端错误转发给 UI
@@ -60,7 +62,12 @@ private:
     void cleanupCurrentNet();   // 关掉并删掉当前协议的 Manager
     void sendToTcpClient(const QByteArray &data, const QString &remoteIp, quint16 remotePort);  // 按 IP:端口找连接再发
     void forwardPayload(IoPacket::Channel channel, const QByteArray &data,
-                        const QString &peer, quint16 port);  // 同时发 sigRecvData 和 ioDataReceived
+                        const QString &peer, quint16 port);  // TCP 先攒一小段，UDP 一包一条。再交给界面
+    void emitPayload(IoPacket::Channel channel, const QByteArray &data,
+                     const QString &peer, quint16 port);  // 真正把一块收到的字节交给界面
+    void holdTcpPayload(IoPacket::Channel channel, const QByteArray &data,
+                        const QString &peer, quint16 port);  // TCP 字节流先粘在一起，和串口 16 毫秒收包一样
+    void flushRxHold();                                 // 把攒下的 TCP 数据一次画出去
 
 protected:
     bool writeIoData(const IoPacket &packet) override;  // 按当前协议真正往套接字写
@@ -72,6 +79,15 @@ private:
     QUdpSocketManager  *m_udp = nullptr;
     QTcpSocketManager  *m_tcpClient = nullptr;
     QTcpServerManager  *m_tcpServer = nullptr;
+
+    struct RxHold {
+        IoPacket::Channel channel = IoPacket::TcpClient;  // 这条流是客户端还是服务端
+        QString peer;
+        quint16 port = 0;
+        QByteArray data;                                   // 这一小段里粘在一起的字节
+    };
+    QHash<QString, RxHold> m_rxHold;                       // 按对端分开攒，避免两个连接粘成一块
+    QTimer *m_rxHoldTimer = nullptr;                       // 16 毫秒到了就把攒下的 TCP 数据交出去
 };
 
 #endif // NETWORKWORKER_H

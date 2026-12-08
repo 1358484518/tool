@@ -58,8 +58,8 @@ class QFtp : public QObject
     Q_OBJECT
 
 public:
-    explicit QFtp(QObject *parent = 0);
-    virtual ~QFtp();
+    explicit QFtp(QObject *parent = 0);  // FTP 客户端
+    virtual ~QFtp();                     // 关掉控制连接
 
     enum State {
         Unconnected,
@@ -102,51 +102,51 @@ public:
         Ascii
     };
 
-    int setProxy(const QString &host, quint16 port);
-    int connectToHost(const QString &host, quint16 port=21);
-    int login(const QString &user = QString(), const QString &password = QString());
-    int close();
-    int setTransferMode(TransferMode mode);
-    int list(const QString &dir = QString());
-    int cd(const QString &dir);
-    int get(const QString &file, QIODevice *dev=0, TransferType type = Binary);
-    int put(const QByteArray &data, const QString &file, TransferType type = Binary);
-    int put(QIODevice *dev, const QString &file, TransferType type = Binary);
-    int remove(const QString &file);
-    int mkdir(const QString &dir);
-    int rmdir(const QString &dir);
-    int rename(const QString &oldname, const QString &newname);
+    int setProxy(const QString &host, quint16 port);  // 设置代理，返回命令号
+    int connectToHost(const QString &host, quint16 port=21);  // 连接服务器
+    int login(const QString &user = QString(), const QString &password = QString());  // 登录
+    int close();  // 断开
+    int setTransferMode(TransferMode mode);  // 主动或被动
+    int list(const QString &dir = QString());  // 列目录
+    int cd(const QString &dir);  // 切换目录
+    int get(const QString &file, QIODevice *dev=0, TransferType type = Binary);  // 下载到设备
+    int put(const QByteArray &data, const QString &file, TransferType type = Binary);  // 上传内存数据
+    int put(QIODevice *dev, const QString &file, TransferType type = Binary);  // 上传设备内容
+    int remove(const QString &file);  // 删除文件
+    int mkdir(const QString &dir);    // 建目录
+    int rmdir(const QString &dir);    // 删目录
+    int rename(const QString &oldname, const QString &newname);  // 改名
 
-    int rawCommand(const QString &command);
+    int rawCommand(const QString &command);  // 发送一条原始 FTP 命令
 
-    qint64 bytesAvailable() const;
-    qint64 read(char *data, qint64 maxlen);
-    QByteArray readAll();
+    qint64 bytesAvailable() const;  // 已下载、还没读走的字节数
+    qint64 read(char *data, qint64 maxlen);  // 读走已下载的数据
+    QByteArray readAll();  // 读走全部已下载数据
 
-    int currentId() const;
-    QIODevice* currentDevice() const;
-    Command currentCommand() const;
-    bool hasPendingCommands() const;
-    void clearPendingCommands();
+    int currentId() const;  // 正在执行的命令号
+    QIODevice* currentDevice() const;  // 当前传输用的设备
+    Command currentCommand() const;    // 正在执行的命令种类
+    bool hasPendingCommands() const;   // 队列里还有命令
+    void clearPendingCommands();       // 丢掉还没开始的命令
 
-    State state() const;
+    State state() const;  // 连接状态
 
-    Error error() const;
-    QString errorString() const;
+    Error error() const;           // 最近一次错误
+    QString errorString() const;   // 最近一次错误文字
 
 public Q_SLOTS:
-    void abort();
+    void abort();  // 中止当前传输和排队命令
 
 Q_SIGNALS:
-    void stateChanged(int);
-    void listInfo(const QUrlInfo&);
-    void readyRead();
-    void dataTransferProgress(qint64, qint64);
-    void rawCommandReply(int, const QString&);
+    void stateChanged(int);  // 连接状态变化
+    void listInfo(const QUrlInfo&);  // 列出一个目录项
+    void readyRead();  // 下载数据可读
+    void dataTransferProgress(qint64, qint64);  // 已传字节和总字节
+    void rawCommandReply(int, const QString&);  // 原始命令的应答码和文字
 
-    void commandStarted(int);
-    void commandFinished(int, bool);
-    void done(bool);
+    void commandStarted(int);          // 一条命令开始，参数是命令号
+    void commandFinished(int, bool);   // 一条命令结束，第二参数为真表示出错
+    void done(bool);                   // 队列清空。参数为真表示最后一条出错
 
 private:
     Q_DISABLE_COPY(QFtp)

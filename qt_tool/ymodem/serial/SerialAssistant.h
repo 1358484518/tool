@@ -21,6 +21,7 @@
 #include "common/IoData.h"
 
 class FastTextView;
+class AssistChannel;
 class ModbusSession;
 class ModbusMasterPanel;
 class ModbusSlavePanel;
@@ -47,10 +48,15 @@ public:
 
 signals:
     void ioDataReceived(const IoPacket &packet);          // 把收到的包再发出来，方便别的控件跟着看
+    void sigSubmitText(const QString &text, const QString &peer, quint16 port);   // 发送框交给收发处理
+    void sigSubmitBytes(const QByteArray &data, const QString &peer, quint16 port);  // 现成字节交给收发处理，例如 Modbus
+    void sigReceive(const QByteArray &data, const QString &peer, quint16 port);  // 收到的原始字节交给收发处理
+    void sigAutoSave(bool enabled, const QString &path);  // 打开或关掉接收自动保存
+    void sigLineEnding(int ending);                   // 行尾选项交给收发处理
 
 private slots:
     void onIoData(const IoPacket &packet);                // 串口线程送来的包，写入接收区
-    void appendReceivedData(const QByteArray &data);      // 记时间戳，原始字节进显示缓冲
+    void appendReceivedData(const QByteArray &data);      // 接收计数后，把原始字节交给收发处理
     void onPortConnected();                               // 打开成功，刷新按钮和状态
     void onPortDisconnected(bool manualClose);            // 端口关掉。掉线且允许重连时提示正在重连
     void onOpenResult(bool ok, const QString &errorString);  // 打开失败时弹出原因
@@ -94,16 +100,11 @@ private:
     QStringList parseCsvLine(const QString &line);        // 按 CSV 规则拆一行
     QString csvEscape(const QString &field);              // 导出时给字段加引号转义
 
-    QByteArray processSendData(const QString &text);      // 按 HEX / 换行 / CRC 选项把文本编成要发的字节
-    QString getTimestamp() const;                         // 接收区时间戳前缀
-
     void importCsvFile(const QString &fileName, bool interactive);  // 读 CSV 填表，interactive 决定是否弹错
     void exportCsvFile(const QString &fileName, bool interactive);  // 把表写成 CSV
     void loadSettings();                                  // 从 QSettings 恢复上次串口参数和自定义波特率
     void saveSettings();                                  // 把当前参数和自定义波特率写入 QSettings
-    void setAutoSaveEnabled(bool enabled);                // 打开或关掉接收内容自动追加
-    bool openAutoSave();                                  // 按当前日志目录打开追加文件，失败则取消勾选
-    void appendAutoSave(const QByteArray &bytes);         // 把时间戳和原始字节追加进文件，攒一批再落盘
+    void setAutoSaveEnabled(bool enabled);                // 把自动保存开关和文件路径发给收发处理
     void scheduleUiFlush();                               // 计数和自动保存最多 200 毫秒刷一次
     void flushUiPending();                                // 把接收计数和自动保存写出去
     void startSerialBackend();                            // 创建串口线程，并把本页信号接到后端
@@ -128,7 +129,7 @@ private:
     void resetCounters();                                 // RX/TX 计数清零
     void syncModbus();                                    // 把 485 面板和链路状态交给从站
     void onModbusReply(const QByteArray &adu);            // 发出 RTU 回复，并在接收区标成发送
-    void onMasterFrame(const QByteArray &adu, bool showLog);  // 发出主站请求。定时读不写入接收窗口
+    void onMasterFrame(const QByteArray &adu, bool showLog);  // 发出主站请求，手动读和定时读都写入接收窗口
     int modbusIdleMs() const;                             // 按当前波特率算 RTU 帧间空隙
     QByteArray getReceiveText();                          // 按当前勾选格式化接收缓冲，给保存日志用
 
@@ -138,12 +139,15 @@ private:
 
     // 接收区
     FastTextView *m_receiveText;
+    AssistChannel *m_assist = nullptr;     // 组包、上屏、自动保存。页面只给它发信号
     QCheckBox *m_hexReceiveCheck;
     QCheckBox *m_timestampCheck;
     QCheckBox *m_autoScrollCheck;
     QCheckBox *m_autoWrapCheck;
     QCheckBox *m_pauseCheck;
     QCheckBox *m_autoSaveCheck = nullptr;  // 勾选后把接收窗口的新内容追加进文件
+    QCheckBox *m_showSendCheck = nullptr;  // 是否把发出的内容回显到接收窗口
+    bool m_showSend = true;                // 显示发送。关掉后发送仍发出，只是不画到窗口
     QPushButton *m_clearReceiveBtn;
     QPushButton *m_saveLogBtn;
 
@@ -167,7 +171,7 @@ private:
     ModbusSlavePanel *m_modbusPanel = nullptr;  // 从站地址、延时和寄存器表
     ModbusMasterPanel *m_masterPanel = nullptr; // 主站读写
     ModbusSession *m_modbus = nullptr;        // 挂在串口 IoSource 上，从站和主站共用
-    bool m_quietModbusRx = false;             // 定时读期间不把应答写进接收窗口
+    bool m_quietModbusRx = false;             // 为真时不把这一帧的应答写进接收窗口
 
     // 右侧串口参数
     QComboBox *m_portCombo;
@@ -201,7 +205,6 @@ private:
 
     QCheckBox *m_addCrc16Check;
     QPushButton *m_ymodemSendBtn;
-    bool m_hasRecvData = false;
 
     QGroupBox *m_portGroup = nullptr;     // 端口参数分组
     QGroupBox *m_sendGroup = nullptr;     // 发送设置分组
@@ -215,9 +218,7 @@ private:
     QLabel *m_flowLabel = nullptr;        // 流控
     QLabel *m_intervalLabel = nullptr;    // 定时发送间隔
     QLabel *m_lineEndLabel = nullptr;     // 行结束符
-    QFile *m_autoSaveFile = nullptr;      // 自动保存打开时追加写入，关掉就释放
-    QTimer *m_uiFlushTimer = nullptr;     // 接收计数和自动保存共用，避免每包都刷界面和磁盘
-    int m_autoSavePending = 0;            // 距上次 flush 又写入的字节数
+    QTimer *m_uiFlushTimer = nullptr;     // 接收计数最多 200 毫秒刷一次
     QList<qint32> m_customBaudRates;      // 用户输入过、需要写进配置的波特率
     qint32 m_lastValidBaud = 115200;      // 最近一次合法波特率，非法输入时退回这一档
     bool m_baudEditLock = false;          // 正在改下拉框，避免 editingFinished 重入

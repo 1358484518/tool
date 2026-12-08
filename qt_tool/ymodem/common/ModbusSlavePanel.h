@@ -82,7 +82,7 @@ protected:
 
 private:
     void retranslateUi();                          // 按当前语言重写本页文字
-    void readMaster(bool showLog);                 // 按当前范围读。showLog 为假是定时读
+    void readMaster(bool showLog);                 // 按当前范围读。定时读不改状态行，收发仍显示
     void writeMaster();                            // 把改过的值分组写出去
     void onPoll();                                 // 定时到点，上一帧没完就跳过
     void onMasterDone(bool isRead, bool ok, const QString &reason, int start, const QVector<quint16> &values);  // 填表或写出失败原因
