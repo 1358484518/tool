@@ -23,6 +23,7 @@ void AssistChannel::setHexSend(bool on) { m_hexSend = on; }
 void AssistChannel::setLineEnding(int ending) { m_lineEnding = ending; }
 void AssistChannel::setAddCrc(bool on) { m_addCrc = on; }
 void AssistChannel::setShowSend(bool on) { m_showSend = on; }
+void AssistChannel::setShowTimestamp(bool on) { m_showTimestamp = on; }
 void AssistChannel::setPaused(bool on) { m_paused = on; }
 void AssistChannel::setFollowBottom(bool on) { m_followBottom = on; }
 void AssistChannel::setShowDirection(bool on) { m_showDirection = on; }
@@ -58,7 +59,8 @@ void AssistChannel::receive(const QByteArray &data, const QString &peer, quint16
     // 先保存再决定画不画。暂停时文件里仍有这一包。
     saveReceive(data);
     if (m_view)
-        m_view->appendTraffic(false, true, m_paused, prefixFor(false, peer, port), data, m_followBottom);
+        m_view->appendTraffic(false, true, m_paused, prefixFor(false, peer, port), data,
+                              m_followBottom, breakBeforeRecord());
 }
 
 QString AssistChannel::prefixFor(bool isSend, const QString &peer, quint16 port) const
@@ -79,7 +81,14 @@ void AssistChannel::deliver(const QByteArray &data, const QString &peer, quint16
         return;
     emit bytesReady(data, peer, port);
     if (m_view)
-        m_view->appendTraffic(true, m_showSend, m_paused, prefixFor(true, peer, port), data, m_followBottom);
+        m_view->appendTraffic(true, m_showSend, m_paused, prefixFor(true, peer, port), data,
+                              m_followBottom, breakBeforeRecord());
+}
+
+bool AssistChannel::breakBeforeRecord() const
+{
+    // 串口只看时间和显示发送。网络的方向、地址没勾时保持 false。
+    return m_showTimestamp || m_showSend || m_showDirection || m_showAddress;
 }
 
 void AssistChannel::saveReceive(const QByteArray &data)

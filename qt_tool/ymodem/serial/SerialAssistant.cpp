@@ -676,6 +676,7 @@ void SerialAssistant::setupUi()
     m_receiveText->setLocal8Bit(true);
     connect(m_hexReceiveCheck, &QCheckBox::toggled, m_receiveText, &FastTextView::setHexDisplay);
     connect(m_timestampCheck, &QCheckBox::toggled, m_receiveText, &FastTextView::setShowTimestamp);
+    connect(m_timestampCheck, &QCheckBox::toggled, m_assist, &AssistChannel::setShowTimestamp);
     connect(m_autoWrapCheck, &QCheckBox::toggled, this, [this](bool enabled) {
         m_receiveText->setLineWrap(enabled);
     });

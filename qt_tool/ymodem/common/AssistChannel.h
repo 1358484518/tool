@@ -27,6 +27,7 @@ public slots:
     void setLineEnding(int ending);       // 0 无，1 CR，2 LF，3 CRLF。只对文本发送有效
     void setAddCrc(bool on);              // 组包后再加 Modbus CRC16
     void setShowSend(bool on);            // 关掉后发送仍会交回页面，只是不画
+    void setShowTimestamp(bool on);       // 勾选后每包时间前换行，并在窗口显示时间
     void setPaused(bool on);              // 暂停只停画面，接收仍自动保存
     void setFollowBottom(bool on);        // 新记录是否贴着窗口底部
     void setShowDirection(bool on);       // 接收记录前加 [RX]。发送始终带 [TX]
@@ -43,6 +44,7 @@ signals:
 private:
     QString prefixFor(bool isSend, const QString &peer, quint16 port) const;  // 按方向和地址拼窗口前缀
     void deliver(const QByteArray &data, const QString &peer, quint16 port);  // 非空才交回页面，并按显示发送上屏
+    bool breakBeforeRecord() const;                // 这些勾选打开时，每包时间前先换行
     void saveReceive(const QByteArray &data);  // 按和串口相同的时间戳格式追加接收
     bool openFile();                           // 按当前路径追加打开，失败则发出 autoSaveFailed
     void closeFile();                          // 关掉并释放自动保存文件
@@ -56,6 +58,7 @@ private:
     bool m_hexSend = false;           // 十六进制发送
     bool m_addCrc = false;            // 追加 Modbus CRC16
     bool m_showSend = true;           // 显示发送
+    bool m_showTimestamp = false;     // 时间显示。打开后每包另起一行
     bool m_paused = false;            // 暂停显示
     bool m_followBottom = true;       // 自动滚到底
     bool m_showDirection = false;     // 接收加 [RX]

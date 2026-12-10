@@ -480,6 +480,7 @@ void NetAssistWidget::initConnect()
     connect(m_checkTimestamp, &QCheckBox::toggled, this, [this](bool checked){
         m_showTimestamp = checked;
         m_editRecv->setShowTimestamp(checked);
+        m_assist->setShowTimestamp(checked);
     });
     connect(m_checkShowRecvAddr, &QCheckBox::toggled, this, [this](bool checked){
         m_showRecvAddr = checked;

@@ -33,9 +33,9 @@ public slots:
     void addTimestamp(const QString &text);           // 追加时间戳文字，不参与十六进制转换
     void addText(const QString &text);                // 追加方向、地址、状态这类文字
     void addData(QByteArray data);                    // 追加收到的原始字节
-    void appendRecord(const QString &prefix, const QByteArray &data, bool followBottom);  // 写一条带时间戳的收发记录。prefix 可为空
+    void appendRecord(const QString &prefix, const QByteArray &data, bool followBottom, bool breakBefore);  // 写一条收发记录。breakBefore 时先换行再写时间
     void appendTraffic(bool isSend, bool showSend, bool paused, const QString &prefix,
-                       const QByteArray &data, bool followBottom);  // 按显示发送和暂停决定要不要把这条画出来
+                       const QByteArray &data, bool followBottom, bool breakBefore);  // 按显示发送和暂停决定要不要把这条画出来
     void clear();                                     // 清空缓冲和屏幕
     void scrollToTop();                               // 滚到数据开头
     void scrollToBottom();                            // 滚到最新数据并跟随

@@ -145,7 +145,8 @@ void FastTextView::setLineWrap(bool wrap)
     m_lineWrap = wrap;
     m_edit->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_edit->setWordWrapMode(QTextOption::NoWrap);
-    refresh();
+    // 勾选框的鼠标还没松开时就重画，布局一变，这一下会被算成没点中，要点第二次才勾上。
+    QTimer::singleShot(0, this, [this]() { refresh(); });
 }
 
 void FastTextView::setFollowBottom(bool follow)
@@ -373,17 +374,19 @@ void FastTextView::addData(QByteArray data)
 }
 
 void FastTextView::appendTraffic(bool isSend, bool showSend, bool paused, const QString &prefix,
-                                 const QByteArray &data, bool followBottom)
+                                 const QByteArray &data, bool followBottom, bool breakBefore)
 {
     // 暂停只停画面。发送还要看显示发送。空数据不画。
     if (paused || data.isEmpty() || (isSend && !showSend))
         return;
-    appendRecord(prefix, data, followBottom);
+    appendRecord(prefix, data, followBottom, breakBefore);
 }
 
-void FastTextView::appendRecord(const QString &prefix, const QByteArray &data, bool followBottom)
+void FastTextView::appendRecord(const QString &prefix, const QByteArray &data, bool followBottom, bool breakBefore)
 {
-    // 不在包和包之间另加换行。换行只来自数据里的换行，或勾了自动换行后的窗口折行。
+    // 勾了时间、显示发送，或网络的方向、地址时，每包先换行再写时间。
+    if (breakBefore && !isEmpty())
+        addText(QStringLiteral("\n"));
     addTimestamp(QStringLiteral("[%1] ").arg(ProtocolUtils::timestampMs()));
     if (!prefix.isEmpty())
         addText(prefix);
