@@ -97,9 +97,9 @@ void AssistChannel::saveReceive(const QByteArray &data)
         return;
     if (!openFile())
         return;
-    const QByteArray chunk = ProtocolUtils::rxAutoSaveChunk(m_file->size(), data);
-    m_file->write(chunk);
-    m_pending += chunk.size();
+    // 只写这一包原始字节，不加时间戳和换行。
+    m_file->write(data);
+    m_pending += data.size();
     if (m_pending >= 64 * 1024) {
         flushFile();
         return;

@@ -540,6 +540,19 @@ const QByteArray &FastTextView::getData() const
     return m_linear;
 }
 
+QByteArray FastTextView::rawLog() const
+{
+    QByteArray out;
+    out.reserve(m_count);
+    for (int index = m_pieceBegin; index < m_pieces.size(); ++index) {
+        const Piece &piece = m_pieces.at(index);
+        if (piece.kind != kPieceData || piece.length <= 0)
+            continue;
+        out.append(logSlice(piece.start, piece.length));
+    }
+    return out;
+}
+
 void FastTextView::resizeEvent(QResizeEvent *e)
 {
     QWidget::resizeEvent(e);

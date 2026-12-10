@@ -84,13 +84,11 @@ inline QString timestampMs()
     return QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
 }
 
-/** 自动保存一条接收。文件里已有内容时先换行，再写时间戳和原始字节。串口和网络共用。 */
+/** 自动保存一条接收。只保留原始字节，不加时间戳和换行。 */
 inline QByteArray rxAutoSaveChunk(qint64 fileSize, const QByteArray &data)
 {
-    QString stamp = QStringLiteral("[%1] ").arg(timestampMs());
-    if (fileSize > 0)
-        stamp.prepend(QLatin1Char('\n'));
-    return stamp.toUtf8() + data;
+    Q_UNUSED(fileSize)
+    return data;
 }
 
 } // namespace ProtocolUtils

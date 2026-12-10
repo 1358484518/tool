@@ -131,7 +131,7 @@ private:
     void onModbusReply(const QByteArray &adu);            // 发出 RTU 回复，并在接收区标成发送
     void onMasterFrame(const QByteArray &adu, bool showLog);  // 发出主站请求，手动读和定时读都写入接收窗口
     int modbusIdleMs() const;                             // 按当前波特率算 RTU 帧间空隙
-    QByteArray getReceiveText();                          // 按当前勾选格式化接收缓冲，给保存日志用
+    QByteArray getReceiveText();                          // 按当前勾选格式化接收缓冲
 
     QHBoxLayout *m_mainLayout;
     QWidget *m_leftPanel;

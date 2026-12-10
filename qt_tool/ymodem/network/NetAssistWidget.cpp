@@ -340,7 +340,7 @@ void NetAssistWidget::initUi()
     r++;
 
     m_autoSaveCheck = new QCheckBox(tr("Auto Save"), m_groupRecvSetting);
-    m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to net_auto.txt in the log directory"));
+    m_autoSaveCheck->setToolTip(tr("Append raw bytes to net_auto.txt in the log directory"));
     recvGrid->addWidget(m_autoSaveCheck, r, 0);
     m_checkShowRecvAddr = new QCheckBox(tr("Show Addr"), m_groupRecvSetting);
     recvGrid->addWidget(m_checkShowRecvAddr, r, 1);
@@ -437,7 +437,7 @@ void NetAssistWidget::retranslateUi()
     m_checkShowSend->setText(tr("Show Send"));
     m_checkShowDirection->setText(tr("Show Dir"));
     m_autoSaveCheck->setText(tr("Auto Save"));
-    m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to net_auto.txt in the log directory"));
+    m_autoSaveCheck->setToolTip(tr("Append raw bytes to net_auto.txt in the log directory"));
     m_btnResetCount->setText(tr("Reset Counter"));
     applyOpenButtonStyle(m_btnOpen->isChecked());
     setConnectLatched(m_showDisconnect);
@@ -668,8 +668,8 @@ void NetAssistWidget::onSaveLog()
         tr("Text Files (*.txt)"));
     if (!path.isEmpty()) {
         QFile file(path);
-        if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file.write(m_editRecv->getData());
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(m_editRecv->rawLog());
             file.close();
             const QString oldStatus = m_labelStatus->text();
             const QString oldStyle = m_labelStatus->styleSheet();
@@ -1088,7 +1088,7 @@ void NetAssistWidget::loadSettings()
     const int lineIdx = m_lineEnding->findData(lineEnding);
     if (lineIdx >= 0)
         m_lineEnding->setCurrentIndex(lineIdx);
-    m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), false).toBool());
+    m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), true).toBool());
     m_editSend->setPlainText(settings.value(QStringLiteral("sendText")).toString());
     if (m_modbusPanel)
         m_modbusPanel->load(settings);

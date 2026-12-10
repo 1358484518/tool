@@ -235,8 +235,8 @@ void SerialAssistant::onSaveLog()
     if (fileName.isEmpty())
         return;
     QFile file(fileName);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        file.write(getReceiveText());
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(m_receiveText->rawLog());
         file.close();
         showStatusMessage(tr("Log saved to %1").arg(fileName));
     } else {
@@ -588,7 +588,7 @@ void SerialAssistant::setupUi()
     recvGrid->addWidget(m_showSendCheck, r, 1);
     r++;
     m_autoSaveCheck = new QCheckBox(tr("Auto Save"), m_recvGroup);
-    m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to serial_auto.txt in the log directory"));
+    m_autoSaveCheck->setToolTip(tr("Append raw bytes to serial_auto.txt in the log directory"));
     recvGrid->addWidget(m_autoSaveCheck, r, 0);
     rightLayout->addWidget(m_recvGroup);
 
@@ -765,7 +765,7 @@ void SerialAssistant::retranslateUi()
     m_pauseCheck->setText(tr("Pause Display"));
     m_showSendCheck->setText(tr("Show Send"));
     m_autoSaveCheck->setText(tr("Auto Save"));
-    m_autoSaveCheck->setToolTip(tr("Append timestamp and raw bytes to serial_auto.txt in the log directory"));
+    m_autoSaveCheck->setToolTip(tr("Append raw bytes to serial_auto.txt in the log directory"));
     m_resetCounterBtn->setText(tr("Reset Counter"));
     m_rxCountLabel->setText(tr("R: %1 B").arg(m_rxBytes));
     m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
@@ -1454,7 +1454,7 @@ void SerialAssistant::loadSettings()
     m_autoScrollCheck->setChecked(settings.value(QStringLiteral("autoScroll"), true).toBool());
     m_autoReconnectCheck->setChecked(settings.value(QStringLiteral("autoReconnect"), true).toBool());
     m_addCrc16Check->setChecked(settings.value(QStringLiteral("crc16"), false).toBool());
-    m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), false).toBool());
+    m_autoSaveCheck->setChecked(settings.value(QStringLiteral("autoSave"), true).toBool());
     m_showSendCheck->setChecked(settings.value(QStringLiteral("showSend"), true).toBool());
     m_sendText->setPlainText(settings.value(QStringLiteral("sendText")).toString());
     if (m_modbusPanel)

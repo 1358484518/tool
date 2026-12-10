@@ -22,7 +22,8 @@ public:
     explicit FastTextView(QWidget *parent = nullptr);  // 建只读编辑框和按字节偏移的滚动条
 
     bool isEmpty() const;                             // 缓冲里还没有字节
-    const QByteArray &getData() const;                // 按当前勾选把缓冲格式化成文本，给保存日志用
+    const QByteArray &getData() const;                // 按当前勾选把缓冲格式化成文本
+    QByteArray rawLog() const;                        // 内存里全部原始收发字节，不含时间戳、换行和方向
     void setLineWrap(bool wrap);                      // 是否按窗口宽度换行
     void setFollowBottom(bool follow);                // 新数据来时是否贴着底部
     void setLocal8Bit(bool local8Bit);                // 文本模式用系统本地编码解释原始字节
