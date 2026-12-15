@@ -394,21 +394,29 @@ QByteArray YmodemProtocol::headerPayload(const QString &filePath, qint64 *fileSi
     return payload;
 }
 
-int YmodemProtocol::sendAndAck(const QByteArray &packet)
+int YmodemProtocol::sendAndAck(const QByteArray &packet, bool resendOnC)
 {
     int last = ReplyTimeout;
+    // 连续的 'C' 只触发一次重发。启动器大约 100 毫秒发一个，逐个重发会把 10 次用完。
+    bool skipC = false;
     for (int attempt = 0; attempt < kMaxRetry; ++attempt) {
         if (m_cancel.load())
             return ReplyAbort;
         sendBytes(packet);
-        last = waitReply(kResponseTimeoutMs, true, true, false);
+        last = waitReply(kResponseTimeoutMs, true, true, resendOnC && !skipC);
         if (last == ReplyAck)
             return ReplyAck;
-        if (last == ReplyNak || last == ReplyTimeout)
+        if (resendOnC && last == ReplyC) {
+            skipC = true;
             continue;
+        }
+        if (last == ReplyNak || last == ReplyTimeout) {
+            skipC = false;
+            continue;
+        }
         return last;
     }
-    return last == ReplyNak ? ReplyTimeout : last;
+    return last == ReplyNak || last == ReplyC ? ReplyTimeout : last;
 }
 
 int YmodemProtocol::waitForC()
@@ -493,7 +501,10 @@ int YmodemProtocol::runSend()
                 break;
             }
             if (byte == kNak) {
+                // 这个启动器先发 NAK 再发 'C'。Tera Term 的 YMODEM 这里仍用 CRC。
+#if 0
                 checkLen = 1;
+#endif
                 handshook = true;
                 #if 0
                 qDebug().noquote() << QStringLiteral("YMODEM 发送 握手收到 NAK，使用校验和");
@@ -511,7 +522,7 @@ int YmodemProtocol::runSend()
         return finishSend(&file, IoError, 0, true);
     emit fileProgress(m_displayName, 0, fileSize);
 
-    int reply = sendAndAck(makePacket(0, header, checkLen));
+    int reply = sendAndAck(makePacket(0, header, checkLen), true);
     if (reply != ReplyAck) {
         #if 0
         qDebug().noquote() << QStringLiteral("YMODEM 发送 文件名包失败 应答=%1").arg(yReplyText(reply));

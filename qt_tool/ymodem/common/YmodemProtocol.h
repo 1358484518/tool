@@ -79,7 +79,7 @@ private:
     int waitByte(unsigned char *out, int timeoutMs);  // 从缓存取一字节，超时、空闲或取消时返回对应码
     int readExact(QByteArray *out, int size, int timeoutMs);  // 取满 size 字节，中途失败原样返回等待码
     int waitReply(int timeoutMs, bool acceptAck, bool acceptNak, bool acceptC);  // 等到指定应答，其它字节丢掉
-    int sendAndAck(const QByteArray &packet);  // 发一包并等到 ACK。返回 ReplyAck，或 Idle/Can/Abort/Timeout
+    int sendAndAck(const QByteArray &packet, bool resendOnC = false);  // 发一包并等到 ACK。resendOnC 时第一次 'C' 立刻重发同一包
     int waitForC();                            // 文件名包或 EOT 被确认后，等到对端发来 'C'
     int resultFromReply(int reply) const;      // 把 Reply* 收成 Result，给界面看
     void sendBytes(const QByteArray &data);  // 发出 bytesOut。空数据不发
