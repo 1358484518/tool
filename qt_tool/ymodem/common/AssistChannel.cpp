@@ -63,6 +63,15 @@ void AssistChannel::receive(const QByteArray &data, const QString &peer, quint16
                               m_followBottom, breakBeforeRecord());
 }
 
+void AssistChannel::showSent(const QByteArray &data)
+{
+    if (data.isEmpty() || !m_view)
+        return;
+    // 调用方已经把字节写进链路。这里只按显示发送画出来，避免再走一遍 bytesReady。
+    m_view->appendTraffic(true, m_showSend, m_paused, prefixFor(true, QString(), 0), data,
+                          m_followBottom, breakBeforeRecord());
+}
+
 QString AssistChannel::prefixFor(bool isSend, const QString &peer, quint16 port) const
 {
     QString prefix;

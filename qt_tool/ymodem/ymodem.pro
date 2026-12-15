@@ -30,7 +30,7 @@ SOURCES += \
     SettingsWidget.cpp \
     serial/SerialAssistant.cpp \
     serial/SerialManager.cpp \
-    serial/qxymodem.cpp \
+    common/YmodemProtocol.cpp \
     common/FastTextView.cpp \
     common/AssistChannel.cpp \
     common/ModbusSlave.cpp \
@@ -80,7 +80,7 @@ HEADERS += \
     common/IoData.h \
     serial/SerialAssistant.h \
     serial/SerialManager.h \
-    serial/qxymodem.h \
+    common/YmodemProtocol.h \
     common/FastTextView.h \
     common/AssistChannel.h \
     common/ModbusSlave.h \

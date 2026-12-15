@@ -68,7 +68,7 @@ public slots:
 
 signals:
     void connectionStateChanged(SerialManager::ConnectionState state);  // 连接状态变化（含 Error）
-    void dataReceived(const QByteArray &data);  // 原始字节，YModem 订这个
+    void dataReceived(const QByteArray &data);  // 原始字节，和 ioDataReceived 是同一段数据
     void errorOccurred(int error, const QString &errorString);  // error 即 QSerialPort::SerialPortError
     void portConnected();       // 打开成功
     void portDisconnected(bool manualClose);  // manualClose 为真是用户点关闭，界面不要提示重连

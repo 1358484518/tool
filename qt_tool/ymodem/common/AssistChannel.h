@@ -36,6 +36,7 @@ public slots:
     void submitText(const QString &text, const QString &peer, quint16 port);   // 按当前发送设置组包，再交回页面并上屏
     void submitBytes(const QByteArray &data, const QString &peer, quint16 port);  // 已经是字节，例如 Modbus，不再做十六进制和行尾
     void receive(const QByteArray &data, const QString &peer, quint16 port);  // 收到的原始字节：计数由页面做，这里负责上屏和保存
+    void showSent(const QByteArray &data);  // 已经发出的字节只上屏。不组包，也不再交回页面
 
 signals:
     void bytesReady(const QByteArray &data, const QString &peer, quint16 port);  // 可以发出去的字节，目的地址原样带回

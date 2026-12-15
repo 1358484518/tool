@@ -6,10 +6,11 @@
 #include "SerialManager.h"
 #include "SettingsWidget.h"
 #include "common/ProtocolUtils.h"
-#include "qxymodem.h"
+#include "YmodemProtocol.h"
 
 #include <QAbstractItemView>
 #include <QDateTime>
+#include <QDialog>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -64,6 +65,76 @@ const QList<int> &builtinBaudRates()  // 固定波特率，按数值从小到大
 bool isBuiltinBaudRate(int baud)  // 是否为下拉里的固定档
 {
     return builtinBaudRates().contains(baud);
+}
+
+/**
+ * 开始传输前的选择。只返回发送或接收，不碰链路。
+ */
+class YmodemChoiceDialog : public QDialog
+{
+public:
+    static const int SendChoice = 1;      // 用户点了发送
+    static const int ReceiveChoice = 2;   // 用户点了接收
+
+    explicit YmodemChoiceDialog(QWidget *parent);  // 发送、接收、取消三个按钮
+    int choice() const;                            // 取消时为 0
+
+protected:
+    void changeEvent(QEvent *event) override;      // 语言切换时重写按钮文字
+
+private:
+    void retranslate();     // 按当前语言写标题和按钮
+    void choose(int which); // 记下选择并关闭窗口
+
+    QPushButton *m_sendBtn = nullptr;    // 发送
+    QPushButton *m_recvBtn = nullptr;    // 接收
+    QPushButton *m_cancelBtn = nullptr;  // 取消，不启动传输
+    int m_choice = 0;                    // SendChoice、ReceiveChoice，取消为 0
+};
+
+YmodemChoiceDialog::YmodemChoiceDialog(QWidget *parent)
+    : QDialog(parent)
+{
+    auto *layout = new QVBoxLayout(this);
+    auto *row = new QHBoxLayout();
+    m_sendBtn = new QPushButton(this);
+    m_recvBtn = new QPushButton(this);
+    m_cancelBtn = new QPushButton(this);
+    row->addWidget(m_sendBtn);
+    row->addWidget(m_recvBtn);
+    row->addWidget(m_cancelBtn);
+    layout->addLayout(row);
+    connect(m_sendBtn, &QPushButton::clicked, this, [this]() { choose(SendChoice); });
+    connect(m_recvBtn, &QPushButton::clicked, this, [this]() { choose(ReceiveChoice); });
+    connect(m_cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
+    retranslate();
+    setMinimumWidth(280);
+}
+
+int YmodemChoiceDialog::choice() const
+{
+    return m_choice;
+}
+
+void YmodemChoiceDialog::changeEvent(QEvent *event)
+{
+    if (event->type() == QEvent::LanguageChange)
+        retranslate();
+    QDialog::changeEvent(event);
+}
+
+void YmodemChoiceDialog::retranslate()
+{
+    setWindowTitle(tr("YMODEM"));
+    m_sendBtn->setText(tr("Send"));
+    m_recvBtn->setText(tr("Receive"));
+    m_cancelBtn->setText(tr("Cancel"));
+}
+
+void YmodemChoiceDialog::choose(int which)
+{
+    m_choice = which;
+    accept();
 }
 
 } // namespace
@@ -244,50 +315,103 @@ void SerialAssistant::onSaveLog()
     }
 }
 
-void SerialAssistant::startYmodem(const QString &filePath)
+void SerialAssistant::startYmodemSend(const QString &filePath)
 {
     stopYmodemTransfer();
     if (!m_serial)
         return;
-    m_ymodem = new QYmodemFile(QStringList{filePath}, this);
-    connect(m_serial, &SerialManager::dataReceived, m_ymodem, &QYmodemFile::receive, Qt::QueuedConnection);
-    connect(m_ymodem, &QYmodemFile::send, m_serial, &SerialManager::sendBinary, Qt::QueuedConnection);
-    connect(m_ymodem, &QYmodemFile::transferring, this, [this](const QString &name) {
-        showStatusMessage(tr("Sending file: %1").arg(name));
-    }, Qt::QueuedConnection);
-    connect(m_ymodem, &QYmodemFile::tick, this, [this](long sent, long total) {
+    m_ymodem = new YmodemProtocol(this);
+    // 协议不持有链路。收发都排队：发送槽在串口线程写完才返回，结束前最后一包已经出去。
+    connect(m_serial, &IoSource::ioDataReceived, m_ymodem, &YmodemProtocol::onIoData, Qt::QueuedConnection);
+    connect(m_ymodem, &YmodemProtocol::bytesOut, m_serial,
+            static_cast<void (IoSource::*)(const QByteArray &)>(&IoSource::sendIoData),
+            Qt::BlockingQueuedConnection);
+    // 上屏走界面线程，不堵协议线程，也不再写一次串口。
+    connect(m_ymodem, &YmodemProtocol::bytesOut, this, &SerialAssistant::onYmodemBytesOut, Qt::QueuedConnection);
+    connect(m_ymodem, &YmodemProtocol::fileProgress, this, [this](const QString &name, qint64 done, qint64 total) {
         if (total > 0) {
-            showStatusMessage(tr("Sending: %1% (%2/%3 bytes)").arg(sent * 100 / total).arg(sent).arg(total));
-        }
-    }, Qt::QueuedConnection);
-    connect(m_ymodem, &QYmodemFile::complete, this,
-            [this](const QString &name, int result, size_t size) {
-        if (result == 0) {
-            showStatusMessage(tr("Send success: %1, %2 bytes").arg(name).arg(size));
-        } else if (result == QXYmodem::XMODEM_ERROR_IDLETIMEOUT) {
-            showStatusMessage(tr("Send timed out after 5 seconds"));
+            showStatusMessage(tr("YMODEM %1: %2% (%3/%4 bytes)").arg(name).arg(done * 100 / total).arg(done).arg(total));
         } else {
-            showStatusMessage(tr("Send failed: %1, error: %2").arg(name).arg(result));
+            showStatusMessage(tr("YMODEM %1: %2 bytes").arg(name).arg(done));
         }
-        stopYmodemTransfer();
     }, Qt::QueuedConnection);
-    m_ymodem->startSend();
-    showStatusMessage(tr("Start YModem send, waiting for device response..."));
+    connect(m_ymodem, &YmodemProtocol::transferFinished, this, &SerialAssistant::onYmodemFinished, Qt::QueuedConnection);
+    m_ymodemActive = true;
+    m_ymodemSending = true;
+    updateYmodemButton();
+    m_ymodem->startSend(filePath);
+    showStatusMessage(tr("Waiting for YMODEM receiver..."));
+}
+
+void SerialAssistant::startYmodemReceive(const QString &directory)
+{
+    stopYmodemTransfer();
+    if (!m_serial)
+        return;
+    m_ymodem = new YmodemProtocol(this);
+    connect(m_serial, &IoSource::ioDataReceived, m_ymodem, &YmodemProtocol::onIoData, Qt::QueuedConnection);
+    connect(m_ymodem, &YmodemProtocol::bytesOut, m_serial,
+            static_cast<void (IoSource::*)(const QByteArray &)>(&IoSource::sendIoData),
+            Qt::BlockingQueuedConnection);
+    connect(m_ymodem, &YmodemProtocol::bytesOut, this, &SerialAssistant::onYmodemBytesOut, Qt::QueuedConnection);
+    connect(m_ymodem, &YmodemProtocol::fileProgress, this, [this](const QString &name, qint64 done, qint64 total) {
+        if (total > 0) {
+            showStatusMessage(tr("YMODEM %1: %2% (%3/%4 bytes)").arg(name).arg(done * 100 / total).arg(done).arg(total));
+        } else {
+            showStatusMessage(tr("YMODEM %1: %2 bytes").arg(name).arg(done));
+        }
+    }, Qt::QueuedConnection);
+    connect(m_ymodem, &YmodemProtocol::transferFinished, this, &SerialAssistant::onYmodemFinished, Qt::QueuedConnection);
+    m_ymodemActive = true;
+    m_ymodemSending = false;
+    updateYmodemButton();
+    m_ymodem->startReceive(directory);
+    showStatusMessage(tr("Waiting for YMODEM sender..."));
 }
 
 void SerialAssistant::stopYmodemTransfer()
 {
     if (!m_ymodem)
         return;
-    m_ymodem->requestStop();
-    if (m_serial) {
-        disconnect(m_serial, &SerialManager::dataReceived, m_ymodem, &QYmodemFile::receive);
-        disconnect(m_ymodem, &QYmodemFile::send, m_serial, &SerialManager::sendBinary);
-    }
-    if (m_ymodem->isRunning())
-        m_ymodem->wait(5000);
-    delete m_ymodem;
+    YmodemProtocol *proto = m_ymodem;
     m_ymodem = nullptr;
+    m_ymodemActive = false;
+    proto->requestCancel();
+    if (proto->isRunning())
+        proto->wait(8000);
+    if (m_serial) {
+        disconnect(m_serial, &IoSource::ioDataReceived, proto, &YmodemProtocol::onIoData);
+        disconnect(proto, &YmodemProtocol::bytesOut, m_serial, nullptr);
+    }
+    disconnect(proto, nullptr, this, nullptr);
+    delete proto;
+    updateYmodemButton();
+}
+
+void SerialAssistant::updateYmodemButton()
+{
+    if (!m_ymodemBtn)
+        return;
+    m_ymodemBtn->setText(m_ymodemActive ? tr("Cancel") : tr("YMODEM"));
+    m_ymodemBtn->setEnabled(m_isConnected);
+}
+
+void SerialAssistant::onYmodemFinished(const QString &name, int result, qint64 bytes)
+{
+    const bool sending = m_ymodemSending;
+    if (result == YmodemProtocol::Ok) {
+        if (sending)
+            showStatusMessage(tr("YMODEM send success: %1, %2 bytes").arg(name).arg(bytes));
+        else
+            showStatusMessage(tr("YMODEM receive success: %1, %2 bytes").arg(name).arg(bytes));
+    } else if (result == YmodemProtocol::IdleTimeout) {
+        showStatusMessage(tr("YMODEM timed out after 5 seconds"));
+    } else if (result == YmodemProtocol::LocalAbort) {
+        showStatusMessage(tr("YMODEM cancelled"));
+    } else {
+        showStatusMessage(tr("YMODEM failed: %1, error: %2").arg(name).arg(result));
+    }
+    stopYmodemTransfer();
 }
 
 void SerialAssistant::setupUi()
@@ -492,13 +616,12 @@ void SerialAssistant::setupUi()
     m_openCloseBtn->setStyleSheet("QPushButton { background-color: #4CAF50; color: white; font-weight: bold; padding: 3px; border-radius: 2px; } QPushButton:hover { background-color: #43A047; }");
     rightLayout->addWidget(m_openCloseBtn);
 
-    // YMODEM Send button
-    m_ymodemSendBtn = new QPushButton(tr("YMODEM Send"), m_rightPanel);
-    m_ymodemSendBtn->setMinimumHeight(28);
-    m_ymodemSendBtn->setEnabled(false); // 默认未连接时禁用
-    m_ymodemSendBtn->setStyleSheet("QPushButton { background-color: #FF9800; color: white; font-weight: bold; padding: 3px; border-radius: 2px; } QPushButton:hover { background-color: #FB8C00; } QPushButton:disabled { background-color: #FFCC80; }");
-    connect(m_ymodemSendBtn, &QPushButton::clicked, this, &SerialAssistant::onYmodemSendClicked);
-    rightLayout->addWidget(m_ymodemSendBtn);
+    m_ymodemBtn = new QPushButton(tr("YMODEM"), m_rightPanel);
+    m_ymodemBtn->setMinimumHeight(28);
+    m_ymodemBtn->setEnabled(false); // 默认未连接时禁用
+    m_ymodemBtn->setStyleSheet("QPushButton { background-color: #FF9800; color: white; font-weight: bold; padding: 3px; border-radius: 2px; } QPushButton:hover { background-color: #FB8C00; } QPushButton:disabled { background-color: #FFCC80; }");
+    connect(m_ymodemBtn, &QPushButton::clicked, this, &SerialAssistant::onYmodemClicked);
+    rightLayout->addWidget(m_ymodemBtn);
 
     // Separator
     auto *line1 = new QFrame(m_rightPanel);
@@ -745,7 +868,7 @@ void SerialAssistant::retranslateUi()
     m_rtsCheck->setText(tr("RTS"));
     m_autoReconnectCheck->setText(tr("Auto Reconnect"));
     m_openCloseBtn->setText(m_isConnected ? tr("Close Port") : tr("Open Port"));
-    m_ymodemSendBtn->setText(tr("YMODEM Send"));
+    updateYmodemButton();
 
     m_sendGroup->setTitle(tr("Send Settings"));
     m_autoSendCheck->setText(tr("Timed Send"));
@@ -1014,7 +1137,7 @@ void SerialAssistant::setConnectionState(bool connected)
     m_rtsCheck->setEnabled(connected);
     m_sendBtn->setEnabled(connected);
     m_multiSendBtn->setEnabled(connected);
-    m_ymodemSendBtn->setEnabled(connected);
+    updateYmodemButton();
 
     if (connected) {
         m_openCloseBtn->setText(tr("Close Port"));
@@ -1065,9 +1188,21 @@ int SerialAssistant::modbusIdleMs() const
 
 void SerialAssistant::onIoData(const IoPacket &packet)
 {
+    // 协议另接了 ioDataReceived。这里仍进接收窗口，传输中的交互也显示。
     if (!m_quietModbusRx)
         appendReceivedData(packet.data);
     emit ioDataReceived(packet);
+}
+
+void SerialAssistant::onYmodemBytesOut(const QByteArray &data)
+{
+    if (data.isEmpty())
+        return;
+    // 这些字节已经由协议写进串口。这里只计数并上屏。
+    m_txBytes += static_cast<quint64>(data.size());
+    m_txCountLabel->setText(tr("S: %1 B").arg(m_txBytes));
+    if (m_assist)
+        m_assist->showSent(data);
 }
 
 void SerialAssistant::onMasterFrame(const QByteArray &adu, bool showLog)
@@ -1361,23 +1496,35 @@ void SerialAssistant::onMultiSendSelected()
     showStatusMessage(tr("Sending %1 commands...").arg(commandsToSend.size()));
 }
 
-// YModem发送按钮点击
-void SerialAssistant::onYmodemSendClicked()
+void SerialAssistant::onYmodemClicked()
 {
     if (!m_isConnected) {
         QMessageBox::warning(this, tr("Warning"), tr("Please open serial port first!"));
         return;
     }
+    if (m_ymodemActive && m_ymodem) {
+        m_ymodem->requestCancel();
+        return;
+    }
 
-    QString fileName = QFileDialog::getOpenFileName(this,
-        tr("Select file for YModem send"),
-        QString(),
-        tr("Firmware Files (*.bin *.hex *.elf);;All Files (*.*)"));
-
-    if (fileName.isEmpty()) return;
-
-    showStatusMessage(tr("YModem send selected: %1").arg(fileName));
-    startYmodem(fileName);
+    YmodemChoiceDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    if (dialog.choice() == YmodemChoiceDialog::SendChoice) {
+        const QString fileName = QFileDialog::getOpenFileName(this,
+            tr("Select file for YModem send"),
+            QString(),
+            tr("Firmware Files (*.bin *.hex *.elf);;All Files (*.*)"));
+        if (fileName.isEmpty())
+            return;
+        startYmodemSend(fileName);
+    } else if (dialog.choice() == YmodemChoiceDialog::ReceiveChoice) {
+        const QString directory = QFileDialog::getExistingDirectory(this,
+            tr("Select directory for YMODEM receive"));
+        if (directory.isEmpty())
+            return;
+        startYmodemReceive(directory);
+    }
 }
 
 void SerialAssistant::onDoubleSendSelected(int row, int column)

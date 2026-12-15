@@ -26,7 +26,7 @@ class ModbusSession;
 class ModbusMasterPanel;
 class ModbusSlavePanel;
 class SerialManager;
-class QYmodemFile;
+class YmodemProtocol;
 class QThread;
 class QByteArray;
 
@@ -34,7 +34,8 @@ class QFile;
 class QGroupBox;
 
 /**
- * 串口页。界面、串口线程和 YModem 都收在这一页里。
+ * 串口页。界面和串口线程在这一页。
+ * YMODEM 不持有链路，本页用信号槽把它接到 ioSource()。
  * 主窗口只把页面放进页签。别的模块要收发字节时用 ioSource()，不要直接碰串口。
  */
 class SerialAssistant : public QWidget
@@ -42,7 +43,7 @@ class SerialAssistant : public QWidget
     Q_OBJECT
 public:
     explicit SerialAssistant(QWidget *parent = nullptr);  // 搭界面、拉起串口线程、读上次保存的参数
-    ~SerialAssistant() override;                          // 停 YModem 和串口线程，再把参数写回配置
+    ~SerialAssistant() override;                          // 停 YMODEM 和串口线程，再把参数写回配置
 
     IoSource *ioSource() const;                           // 串口链路。外部只连这个对象收发
 
@@ -76,7 +77,9 @@ private slots:
     void onMultiSendExportCsv();                          // 弹文件框导出 CSV
     void onMultiSendExportCsv(QString filename);          // 按路径导出多条发送表
     void onMultiSendSelected();                           // 按间隔依次发送勾选的多条
-    void onYmodemSendClicked();                           // 选文件后在本页启动 YModem
+    void onYmodemClicked();                               // 选发送或接收；传输中则取消
+    void onYmodemFinished(const QString &name, int result, qint64 bytes);  // 协议结束，刷新状态并拆掉连接
+    void onYmodemBytesOut(const QByteArray &data);        // 协议已写出的字节：发送计数，并按显示发送上屏
     void onDoubleSendSelected(int row, int column);       // 双击一行，立刻发这一条
 
 protected:
@@ -113,8 +116,10 @@ private:
     void requestClose();                                  // 让串口线程关闭端口
     void requestSend(const QByteArray &data);             // 把要发的字节投到串口线程
     void onSaveLog();                                     // 按当前勾选把接收缓冲写成文本文件
-    void startYmodem(const QString &filePath);            // 接上串口收发，开始传这个文件
-    void stopYmodemTransfer();                            // 停传输并拆掉和串口的连接
+    void startYmodemSend(const QString &filePath);        // 把协议接到 ioSource()，发送这一个文件
+    void startYmodemReceive(const QString &directory);    // 把协议接到 ioSource()，收到的文件写进这个目录
+    void stopYmodemTransfer();                            // 停传输并拆掉信号槽
+    void updateYmodemButton();                            // 空闲显示 YMODEM，传输中显示取消
     QString selectedPortName() const;                     // 下拉框里当前选中的 COM 口
     qint32 selectedBaudRate() const;                      // 当前波特率，以输入框里的数字为准
     QSerialPort::DataBits selectedDataBits() const;       // 当前数据位
@@ -204,7 +209,7 @@ private:
     quint64 m_txBytes;
 
     QCheckBox *m_addCrc16Check;
-    QPushButton *m_ymodemSendBtn;
+    QPushButton *m_ymodemBtn = nullptr;   // 空闲时打开选择窗口，传输中变成取消
 
     QGroupBox *m_portGroup = nullptr;     // 端口参数分组
     QGroupBox *m_sendGroup = nullptr;     // 发送设置分组
@@ -224,7 +229,9 @@ private:
     bool m_baudEditLock = false;          // 正在改下拉框，避免 editingFinished 重入
     QThread *m_serialThread = nullptr;    // 串口后端所在的线程，页面销毁时退出
     SerialManager *m_serial = nullptr;    // 无 parent，一直活在 m_serialThread
-    QYmodemFile *m_ymodem = nullptr;      // 有传输时才创建，结束或断口后释放
+    YmodemProtocol *m_ymodem = nullptr;   // 有传输时才创建，结束或断口后释放。不持有 IoSource
+    bool m_ymodemActive = false;          // 传输进行中，按钮显示取消
+    bool m_ymodemSending = false;         // 为真是发送，为假是接收。结束提示用
 };
 
 #endif // SERIALASSISTANT_H
