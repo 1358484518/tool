@@ -58,14 +58,14 @@ H5F4 回归后，发现结果报 OPEN 就记为打开。H573 仍要读到生命�
 | RAT | `--chip h573` | DEV-CCU | RAT-V2G |
 | RD0047 | `--chip h573` | DEV-CCU | RD0047-V2G |
 | RD0050 | `--chip h573` | DEV-CCU | RD0047-V2G |
-| EAW | `--chip h573` | DEV-CCU | RD0047-V2G |
+| EAW | `--chip h573` | DEV-CCU | A0-V2G |
 | SECC | `--chip h5f4` | DEV-SECC | SECC-AC-1 |
 
 六个产品共用本目录的 `sign_kit`。脚本、imgtool 和 `keys` 是一套。槽位和版本不共用：`config.h573`、`layout\h573` 是 S `0x0C044000`、NS `0x0C100000`，版本 `2.3.1`；`config.h5f4`、`layout\h5f4` 是 S `0x0C078000`、NS `0x0C0F8000`，版本 `2.3.0`。程序调用时带 `--chip`。
 
 程序先找 exe 旁边的 `sign_kit`，再找和 `ACSF` 同级的目录，最后用 `qt_tool\sign_kit`。
 
-远程签名用的公钥都在 `sign_kit\keys`：`G0-V2G`、`RAT-V2G`、`RD0047-V2G`、`SECC-AC-1` 的 SPE 和 NS。
+远程签名用的公钥都在 `sign_kit\keys`：`G0-V2G`、`RAT-V2G`、`RD0047-V2G`、`A0-V2G`、`SECC-AC-1` 的 SPE 和 NS。
 
 服务器上新有一把正式密钥时，在实际调用的那份 `remote.conf` 里加上 `PROFILE_<档名>_SPE` 和 `PROFILE_<档名>_NS`，并放上 `keys\<key_id>.pem`。档名和上表一致就不用改程序。换新档名或新加产品，要同时改窗口里的产品表。
 

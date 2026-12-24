@@ -21,7 +21,7 @@ const FwmpProduct kProducts[] = {
     {"RAT", true, "DEV-CCU", "RAT-V2G"},
     {"RD0047", true, "DEV-CCU", "RD0047-V2G"},
     {"RD0050", true, "DEV-CCU", "RD0047-V2G"},
-    {"EAW", true, "DEV-CCU", "RD0047-V2G"},
+    {"EAW", true, "DEV-CCU", "A0-V2G"},
     {"SECC", false, "DEV-SECC", "SECC-AC-1"},
 };
 
