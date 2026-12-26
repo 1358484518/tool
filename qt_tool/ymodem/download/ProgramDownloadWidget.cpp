@@ -3,6 +3,7 @@
 #include "DaObk.h"
 #include "FwmpPack.h"
 #include "FwmpCompressDialog.h"
+#include "Gd32MblPackDialog.h"
 #include "SettingsWidget.h"
 
 #include <QButtonGroup>
@@ -462,6 +463,7 @@ ProgramDownloadWidget::ProgramDownloadWidget(QWidget *parent)
     connect(m_inspectPackage, &QPushButton::clicked, this, &ProgramDownloadWidget::inspectPackage);
     connect(m_restoreFirmware, &QPushButton::clicked, this, &ProgramDownloadWidget::restoreFirmware);
     connect(m_signPack, &QPushButton::clicked, this, &ProgramDownloadWidget::signAndPack);
+    connect(m_gd32Mbl, &QPushButton::clicked, this, &ProgramDownloadWidget::createGd32Mbl);
     connect(m_signPackZip, &QPushButton::clicked, this, &ProgramDownloadWidget::signPackCompress);
     connect(m_chipReset, &QPushButton::clicked, this, &ProgramDownloadWidget::runChipReset);
     connect(m_h573Factory, &QPushButton::clicked, this, &ProgramDownloadWidget::runH573Factory);
@@ -512,6 +514,7 @@ void ProgramDownloadWidget::setupUi()
     m_inspectPackage = new QPushButton(this);
     m_restoreFirmware = new QPushButton(this);
     m_signPack = new QPushButton(this);
+    m_gd32Mbl = new QPushButton(this);
     m_signPackZip = new QPushButton(this);
     m_chipReset = new QPushButton(this);
     m_h573Factory = new QPushButton(this);
@@ -549,6 +552,7 @@ void ProgramDownloadWidget::setupUi()
     tools->addWidget(m_inspectPackage);
     tools->addWidget(m_restoreFirmware);
     tools->addWidget(m_signPack);
+    tools->addWidget(m_gd32Mbl);
     tools->addWidget(m_signPackZip);
     addRule();
     tools->addWidget(m_chipReset);
@@ -1048,6 +1052,8 @@ void ProgramDownloadWidget::setDownloadRunning(bool running)
     m_chipReset->setEnabled(!running);
     if (m_signPackDialog)
         m_signPackDialog->setDownloadBusy(running);
+    if (m_gd32MblDialog)
+        m_gd32MblDialog->setDownloadBusy(running);
     if (m_compressDialog)
         m_compressDialog->setDownloadBusy(running);
     m_key->setEnabled(!running);
@@ -1587,6 +1593,26 @@ void ProgramDownloadWidget::signAndPack()
     m_signPackDialog->activateWindow();
 }
 
+void ProgramDownloadWidget::createGd32Mbl()
+{
+    if (!m_gd32MblDialog) {
+        m_gd32MblDialog = new Gd32MblPackDialog(this);
+        connect(m_gd32MblDialog, &Gd32MblPackDialog::packingChanged, this, [this](bool running) {
+            if (running)
+                setDownloadRunning(true);
+            else if (!m_process)
+                setDownloadRunning(false);
+        });
+    }
+    m_gd32MblDialog->setDownloadBusy(m_process != nullptr);
+    if (m_gd32MblDialog->isMinimized())
+        m_gd32MblDialog->showNormal();
+    else
+        m_gd32MblDialog->show();
+    m_gd32MblDialog->raise();
+    m_gd32MblDialog->activateWindow();
+}
+
 void ProgramDownloadWidget::signPackCompress()
 {
     if (!m_compressDialog) {
@@ -1933,6 +1959,7 @@ void ProgramDownloadWidget::retranslateUi()
     m_inspectPackage->setText(tr("Inspect signature package"));
     m_restoreFirmware->setText(tr("Restore firmware"));
     m_signPack->setText(tr("Sign and pack"));
+    m_gd32Mbl->setText(tr("Create GD32H737 MBL"));
     m_signPackZip->setText(tr("Sign, pack and compress"));
     m_chipReset->setText(tr("Chip reset"));
     m_h573Factory->setText(tr("H573 factory settings"));

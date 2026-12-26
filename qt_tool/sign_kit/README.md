@@ -47,6 +47,15 @@ sign.bat --profile DEV-CCU tfm_ns.bin           :: 首次运行会自动创建 .
 
 也可把 `.bin` 拖到 `sign.bat` 上。
 
+## GD32H737 MBL 封装
+
+`pack_secimage.py` 把未封装的 MBL `boot.bin` 做成 AN120 文件。这不是 MCUBoot 签名，不要调用 `sign.bat`。
+
+```bat
+python pack_secimage.py boot.bin --out-dir . --out-name SecImage.bin
+```
+
+远程签名 `key_id` 是 `RD0047-GD`。同一输出目录还会写出 `imagePublicKey.bin`、`imagePublicKeyMDT.bin`、`imagePublicKeyMD.bin`。不要封装 `jump_boot.bin`。Qt 工具「GD32H737MBL创建」调用这个脚本。
 
 ## 签名模式：本地开发签名（默认） / 正式远程签名
 
@@ -156,3 +165,4 @@ Linux 侧完整验证手册见仓库 `docs/remote-sign-verification.md`。
 
 - 服务端部署与接口：`../sign_server/README.md`、`../sign_server/docs/API.md`
 - 中文使用说明（含密钥管理与排障）：`使用说明.txt`
+- GD32 MBL 封装：`pack_secimage.py`、`pack_secimage.ini`

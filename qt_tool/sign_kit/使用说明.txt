@@ -23,6 +23,8 @@
   config                 版本号、security counter、MCUboot 选项
   scripts/               imgtool、包装脚本 wrapper.py、远程签名 remote_sign.py
   scripts/fetch_pubkeys.py  从签名服务导出公钥（新增密钥时用）
+  pack_secimage.py       把 GD32H737 的 MBL boot.bin 封成 AN120 文件
+  pack_secimage.ini      封装脚本的默认输入、公钥、输出目录和文件名
   requirements.txt       Python 依赖
 
 三、首次准备
@@ -73,6 +75,19 @@
           服务器 key_id 是 RD0047-GD，本机公钥是 keys\RD0047-GD.pem，文件名不带 SPE 或 NS。
     签完不填充，输出不会补到槽位长度。layout 里的上限是 960KB（983040 字节），超过就失败。
     对 RD0047-GD 或 --chip h737 发 S 侧命令会直接拒绝。
+
+  GD32H737 MBL 封装（不是 MCUBoot 签名）：
+    不要把 boot.bin 交给 sign.bat，也不要从 *_signed.bin 拆签名再改装。
+    用 pack_secimage.py。它组 AN120 的 System Setting 和 32 字节 Header，
+    对 Header + 原始 boot.bin 做 SHA-256，再把这 32 字节摘要交给远程签名。
+    服务器 key_id 是 RD0047-GD。本机公钥是 keys\RD0047-GD.pem。
+    正式封装必须走远程签名，不要用 DEV-CCU-NS 签正式 MBL。
+    命令：
+      python pack_secimage.py <boot.bin> --out-dir <输出目录> --out-name <文件名>
+    不传 --out-name 时，主文件名是 SecImage.bin。
+    同一输出目录还会写出 imagePublicKey.bin、imagePublicKeyMDT.bin、imagePublicKeyMD.bin。
+    不要封装 jump_boot.bin。令牌仍用 TFM_SIGN_TOKEN 或用户目录下的 .tfm_sign_token，不要写进 ini。
+    Qt 工具下载页「GD32H737MBL创建」调用的就是这个脚本。
 
 
 【两种签名：默认本地开发密钥；正式出包用 sign_prod】

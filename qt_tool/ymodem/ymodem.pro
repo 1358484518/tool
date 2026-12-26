@@ -54,6 +54,7 @@ SOURCES += \
     download/FwmpDeflate.cpp \
     download/FwmpV2.cpp \
     download/FwmpCompressDialog.cpp \
+    download/Gd32MblPackDialog.cpp \
     ftp/FtpCommand.cpp \
     ftp/DataConnection.cpp \
     ftp/FtpListCommand.cpp \
@@ -105,6 +106,7 @@ HEADERS += \
     download/FwmpDeflate.h \
     download/FwmpV2.h \
     download/FwmpCompressDialog.h \
+    download/Gd32MblPackDialog.h \
     ftp/FtpCommand.h \
     ftp/DataConnection.h \
     ftp/FtpListCommand.h \

@@ -14,7 +14,7 @@ DA 认证的步骤、权限和回归口令见仓库根目录 [`README.md`](../RE
 
 G0、RAT、RD0047、RD0050、EAW 走 H573 烧录脚本 `flash_stm32h573.bat` / `flash_stm32h573_release.bat`。SECC 走 H5F4 的 `flash_stm32h5f4.bat` / `flash_stm32h5f4_release.bat`。
 
-每个产品三行：测试、调试、发布。功能扩展默认不勾。不勾时只留下发布程序的应用程序、下载，以及 DA 栏里的芯片程序擦除。测试、调试，以及固件签名打包解析、固件还原、签名打包，都要勾上功能扩展才出现。勾上以后 DA 栏换成认证和回归，芯片程序擦除隐藏。H573 出厂设置和 H5F4 出厂设置一直显示。
+每个产品三行：测试、调试、发布。功能扩展默认不勾。不勾时只留下发布程序的应用程序、下载，以及 DA 栏里的芯片程序擦除。测试、调试，以及固件签名打包解析、固件还原、签名打包、GD32H737MBL创建，都要勾上功能扩展才出现。勾上以后 DA 栏换成认证和回归，芯片程序擦除隐藏。H573 出厂设置和 H5F4 出厂设置一直显示。
 
 exe 旁边有 `ACSF` 时，烧录脚本和镜像用这一层。旁边没有，才用编译时记下的源码目录。`da` 和 `ACSF` 同级。
 
@@ -66,6 +66,8 @@ H5F4 回归后，发现结果报 OPEN 就记为打开。H573 仍要读到生命�
 
 RD0047-GD 是 GD32H737，只有非安全侧，没有安全侧。签名打包选中它以后只能签 NS，选 S 会提示没有安全侧。命令是 `sign.bat --chip h737 --dev --profile RD0047-GD` 或 `sign.bat --chip h737 --prod --profile RD0047-GD`。配置是 `config.h737`，从 H573 抄过来，NS 默认版本 `0.0.0`。布局只有 `layout\h737\signing_layout_ns.o`，上限 960KB，也就是 983040 字节。签完不填充，输出不会补到 960KB；签名后的镜像超过这个上限会失败。本地签名仍用 `keys\dev\DEV-CCU-NS.pem`，核对公钥用 `keys\DEV-CCU-NS.pem`。远程签名的 `key_id` 是 `RD0047-GD`，本机公钥是 `keys\RD0047-GD.pem`，文件名不带 SPE 或 NS。签名打包压缩没有这一项。
 
+「GD32H737MBL创建」紧挨在「签名打包」后面。它给 GD32H737 的 MBL 做 AN120 封装，产物不是 MCUBoot 签名文件，也不走 `sign.bat`。窗口里选未封装的 `boot.bin`、输出目录和输出文件名。文件名空着时用 `SecImage.bin`。点创建后调用当前这份 `sign_kit\pack_secimage.py`，远程签名 `key_id` 是 `RD0047-GD`。主文件按你填的名字写出；`imagePublicKey.bin`、`imagePublicKeyMDT.bin`、`imagePublicKeyMD.bin` 一起写到同一个输出目录。`jump_boot.bin`、开头已经是 MCUBoot 魔数的文件会直接拒绝。命令和脚本输出写进这个窗口的日志。下载进行时，创建按钮停住。原文件不改。封装需要内网和签名令牌，令牌不写进程序。
+
 程序先找 exe 旁边的 `sign_kit`，再找和 `ACSF` 同级的目录，最后用 `qt_tool\sign_kit`。
 
 远程签名用的公钥都在 `sign_kit\keys`：`G0-V2G`、`RAT-V2G`、`RD0047-V2G`、`A0-V2G`、`SECC-AC-1` 的 SPE 和 NS，以及 `RD0047-GD.pem`。
@@ -85,5 +87,5 @@ ymodem/                          Qt 工程
 ├── network/                     网络助手
 ├── download/                    程序下载、签名窗口
 └── ymodem.pro
-sign_kit/                        六个产品共用的签名工具
+sign_kit/                        六个产品共用的签名工具，以及 GD32 MBL 封装脚本 pack_secimage.py
 ```
