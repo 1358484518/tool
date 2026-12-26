@@ -61,6 +61,19 @@
 
   远程签名会打印实际使用的 key_id 与公钥指纹，便于核对。
 
+  调用时必须带 --chip，用来选本机的配置和布局。签名服务器不看 --chip。
+    --chip h573   config.h573、layout\h573。S 512KB，NS 1MB。签完填充到槽位长度。
+    --chip h5f4   config.h5f4、layout\h5f4。S 512KB，NS 1MB。签完填充到槽位长度。
+    --chip h737   config.h737、layout\h737。只给 RD0047-GD 用。GD32H737 只有 NS，没有 S。
+
+  RD0047-GD：
+    本地：sign.bat --chip h737 --dev --profile RD0047-GD --version 0.0.0 ns <输入文件>
+          私钥仍用 keys\dev\DEV-CCU-NS.pem，核对公钥用 keys\DEV-CCU-NS.pem。
+    远程：sign.bat --chip h737 --prod --profile RD0047-GD --version 0.0.0 ns <输入文件>
+          服务器 key_id 是 RD0047-GD，本机公钥是 keys\RD0047-GD.pem，文件名不带 SPE 或 NS。
+    签完不填充，输出不会补到槽位长度。layout 里的上限是 960KB（983040 字节），超过就失败。
+    对 RD0047-GD 或 --chip h737 发 S 侧命令会直接拒绝。
+
 
 【两种签名：默认本地开发密钥；正式出包用 sign_prod】
   · 平时（默认）：sign.bat <bin>  —— 用仓库内 keys\\dev\\<key_id>.pem（DEV 开发密钥）本地签名，
@@ -75,7 +88,8 @@
   · sign_kit\\keys\\dev\\DEV-CCU-{SPE,NS}.pem  —— 本地开发签名的私钥（DEV 密钥，团队共用）。
   · 各工程 spe\\api_ns\\image_signing\\keys\\image_{s,ns}_signing_private_key.pem  —— 同一套 DEV 密钥，
     用于离线重编 SPE/NS（CMake set_and_check 与 imgtool 本地签名路径）。
-  · 正式密钥（RD0047-V2G-*、A0-V2G-*、SECC-AC-1-* 等）只在服务端 /var/lib/tfm-sign/keys，本地永不落地。
+  · 正式密钥（RD0047-V2G-*、A0-V2G-*、RD0047-GD、SECC-AC-1-* 等）只在服务端 /var/lib/tfm-sign/keys，本地永不落地。
+    RD0047-GD 的本机公钥是 keys\RD0047-GD.pem。它的本地签名仍用 DEV-CCU，不另放开发私钥。
 五、配置档（profile）—— 关键概念
   remote.conf 里用 `PROFILE_<名称>_SPE` / `PROFILE_<名称>_NS` 把"镜像角色"显式映射到 key_id：
     PROFILE_DEV-CCU_SPE=DEV-CCU-SPE
@@ -165,4 +179,4 @@
     参见 6.3 与 6.2 核对。
   - cryptography / imgtool 报错：删除本目录 .venv 后重跑（会自动重建并装依赖）；不要用系统 pip 装。
   - No module named pip / externally-managed-environment：见第三节第 1 步（系统 Python 受 PEP 668 保护）。
-  - 槽溢出：未签名镜像过大，检查 layout 与槽大小（S 512KB / NS 1024KB）。
+  - 槽溢出：未签名镜像过大，检查 layout 与槽大小。H573 和 H5F4 是 S 512KB / NS 1024KB。RD0047-GD 的 NS 上限是 960KB。

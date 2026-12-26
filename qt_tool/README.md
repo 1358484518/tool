@@ -50,7 +50,7 @@ H5F4 回归后，发现结果报 OPEN 就记为打开。H573 仍要读到生命�
 
 「签名打包」紧挨在「固件还原」后面。选一份未签名或已签名的 `.bin` 或 `.hex`。窗口显示打包信息和签名信息。选产品后从配置读出 S、NS 版本，这次可以改，不写回配置。再选 S 或 NS，以及开发签名或远程签名。签名输出和打包输出是窗口里的输入框。选中固件后填上默认路径，旁边的按钮可以改路径，也可以直接改字。输出签名固件给未签名镜像调用 `sign.bat`，写到签名输出框，默认名字加 `_signed`。已经有 MCUboot 魔数时提示已签名。输出签名打包给已签名 bin 加上 FWMP，写到打包输出框，默认名字是 `<名字>.fwmp`。未签名的先写签名输出框里的文件，再写打包输出框里的 FWMP。路径空着就提示选择输出路径，不开始。合法 FWMP 提示已打包。S 的类型是 1，NS 是 0。命令写进这个窗口的日志。下载进行时，两个输出按钮停住。原文件不改。
 
-签名打包里的开发签名调用 `sign.bat --dev --profile <开发档>`，用工具目录里的开发私钥，不联网。远程签名调用 `sign.bat --prod --profile <正式档>`，强制走内网签名服务。令牌用 `TFM_SIGN_TOKEN` 或用户目录下的 `.tfm_sign_token`，不写进程序。签名也不占用编程器。
+签名打包里的开发签名调用 `sign.bat --dev --profile <开发档>`，用工具目录里的开发私钥，不联网。远程签名调用 `sign.bat --prod --profile <正式档>`，强制走内网签名服务。令牌用 `TFM_SIGN_TOKEN` 或用户目录下的 `.tfm_sign_token`，不写进程序。签名也不占用编程器。`--chip` 只给本机脚本选配置和布局，签名服务器不看这个参数。
 
 | 产品 | 芯片参数 | 开发档 | 正式档 |
 |------|----------|--------|--------|
@@ -62,11 +62,13 @@ H5F4 回归后，发现结果报 OPEN 就记为打开。H573 仍要读到生命�
 | SECC | `--chip h5f4` | DEV-SECC | SECC-AC-1 |
 | RD0047-GD | `--chip h737` | DEV-CCU | RD0047-GD |
 
-六个产品共用本目录的 `sign_kit`。脚本、imgtool 和 `keys` 是一套。槽位和版本不共用：`config.h573`、`layout\h573` 是 S `0x0C044000`、NS `0x0C100000`，版本 `2.3.1`；`config.h5f4`、`layout\h5f4` 是 S `0x0C078000`、NS `0x0C0F8000`，版本 `2.3.0`。程序调用时带 `--chip`。
+下载页的产品共用本目录的 `sign_kit`。脚本、imgtool 和 `keys` 是一套。槽位和版本不共用：`config.h573`、`layout\h573` 是 S `0x0C044000`、NS `0x0C100000`，版本 `2.3.1`；`config.h5f4`、`layout\h5f4` 是 S `0x0C078000`、NS `0x0C0F8000`，版本 `2.3.0`。程序调用时带 `--chip`。G0、RAT、RD0047、RD0050、EAW、SECC 签完会填充到槽位长度：S 524288 字节，NS 1048576 字节。
+
+RD0047-GD 是 GD32H737，只有非安全侧，没有安全侧。签名打包选中它以后只能签 NS，选 S 会提示没有安全侧。命令是 `sign.bat --chip h737 --dev --profile RD0047-GD` 或 `sign.bat --chip h737 --prod --profile RD0047-GD`。配置是 `config.h737`，从 H573 抄过来，NS 默认版本 `0.0.0`。布局只有 `layout\h737\signing_layout_ns.o`，上限 960KB，也就是 983040 字节。签完不填充，输出不会补到 960KB；签名后的镜像超过这个上限会失败。本地签名仍用 `keys\dev\DEV-CCU-NS.pem`，核对公钥用 `keys\DEV-CCU-NS.pem`。远程签名的 `key_id` 是 `RD0047-GD`，本机公钥是 `keys\RD0047-GD.pem`，文件名不带 SPE 或 NS。签名打包压缩没有这一项。
 
 程序先找 exe 旁边的 `sign_kit`，再找和 `ACSF` 同级的目录，最后用 `qt_tool\sign_kit`。
 
-远程签名用的公钥都在 `sign_kit\keys`：`G0-V2G`、`RAT-V2G`、`RD0047-V2G`、`A0-V2G`、`SECC-AC-1` 的 SPE 和 NS。`RD0047-GD` 远程签名用 `RD0047-GD.pem`，只有 NS，签完不填充，上限 960KB。本地签名仍用 `DEV-CCU`。
+远程签名用的公钥都在 `sign_kit\keys`：`G0-V2G`、`RAT-V2G`、`RD0047-V2G`、`A0-V2G`、`SECC-AC-1` 的 SPE 和 NS，以及 `RD0047-GD.pem`。
 
 服务器上新有一把正式密钥时，在实际调用的那份 `remote.conf` 里加上 `PROFILE_<档名>_SPE` 和 `PROFILE_<档名>_NS`，并放上 `keys\<key_id>.pem`。档名和上表一致就不用改程序。换新档名或新加产品，要同时改窗口里的产品表。
 
