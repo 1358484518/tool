@@ -226,6 +226,8 @@ public:
             {"Development profile %1, remote profile %2. %3", "开发档 %1，远程档 %2。%3"},
             {"H573 slots S 0x0C044000, NS 0x0C100000", "H573，S 0x0C044000，NS 0x0C100000"},
             {"H5F4 slots S 0x0C078000, NS 0x0C0F8000", "H5F4，S 0x0C078000，NS 0x0C0F8000"},
+            {"GD32H737 NS only, size limit 960KB, signed file is not padded", "GD32H737 只有 NS，上限 960KB，签名文件不填充"},
+            {"RD0047-GD has no secure side.", "RD0047-GD 没有安全侧。"},
             {"Cannot find sign kit: %1", "找不到签名工具: %1"},
             {"Signing %1", "正在签名 %1"},
             {"Sign kit: %1", "签名工具: %1"},

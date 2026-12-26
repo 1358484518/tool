@@ -1499,6 +1499,7 @@ SignPackDialog::SignPackDialog(QWidget *parent)
     layout->addWidget(m_status);
 
     connect(m_product, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        applySideForProduct();
         updateProfileText();
         loadStoredVersions();
     });
@@ -1514,6 +1515,7 @@ SignPackDialog::SignPackDialog(QWidget *parent)
     connect(m_signer, &FwmpSigner::finished, this, &SignPackDialog::onSignerFinished);
     loadPaths();
     retranslateUi();
+    applySideForProduct();
     loadStoredVersions();
 }
 
@@ -1560,15 +1562,29 @@ void SignPackDialog::retranslateUi()
         refresh();
 }
 
+void SignPackDialog::applySideForProduct()
+{
+    const int index = m_product->currentIndex();
+    const bool nsOnly = index >= 0 && index < fwmpProductCount()
+        && QLatin1String(fwmpProductAt(index).name) == QLatin1String("RD0047-GD");
+    m_sideS->setEnabled(!nsOnly);
+    if (nsOnly)
+        m_sideN->setChecked(true);
+}
+
 void SignPackDialog::updateProfileText()
 {
     const int index = m_product->currentIndex();
     if (index < 0 || index >= fwmpProductCount())
         return;
     const FwmpProduct &product = fwmpProductAt(index);
-    const QString slotText = product.h573
-        ? tr("H573 slots S 0x0C044000, NS 0x0C100000")
-        : tr("H5F4 slots S 0x0C078000, NS 0x0C0F8000");
+    QString slotText;
+    if (QLatin1String(product.chip) == QLatin1String("h737"))
+        slotText = tr("GD32H737 NS only, size limit 960KB, signed file is not padded");
+    else if (product.h573)
+        slotText = tr("H573 slots S 0x0C044000, NS 0x0C100000");
+    else
+        slotText = tr("H5F4 slots S 0x0C078000, NS 0x0C0F8000");
     m_profile->setText(tr("Development profile %1, remote profile %2. %3")
                            .arg(QString::fromLatin1(product.devProfile),
                                 QString::fromLatin1(product.prodProfile),
@@ -1581,7 +1597,7 @@ void SignPackDialog::loadStoredVersions()
     if (index < 0 || index >= fwmpProductCount())
         return;
     const QString kit = fwmpSignKit();
-    const QString chip = fwmpProductAt(index).h573 ? QStringLiteral("h573") : QStringLiteral("h5f4");
+    const QString chip = QString::fromLatin1(fwmpProductAt(index).chip);
     const QString configPath = QDir(kit).filePath(QStringLiteral("config.") + chip);
     const QString secure = fwmpSignConfig(configPath, QStringLiteral("MCUBOOT_IMAGE_VERSION_S"));
     const QString app = fwmpSignConfig(configPath, QStringLiteral("MCUBOOT_IMAGE_VERSION_NS"));
@@ -1768,6 +1784,10 @@ void SignPackDialog::startSign(const QByteArray &bytes, bool fileIsBin, bool pac
     if (index < 0 || index >= fwmpProductCount())
         return;
     const FwmpProduct &product = fwmpProductAt(index);
+    if (QLatin1String(product.name) == QLatin1String("RD0047-GD") && m_sideS->isChecked()) {
+        showResult(false, tr("RD0047-GD has no secure side."));
+        return;
+    }
     const QString version = (m_sideS->isChecked() ? m_versionS : m_versionN)->text().trimmed();
     if (!version.isEmpty() && !fwmpSignVersionOk(version)) {
         showResult(false, tr("Version must look like 2.3.1."));
@@ -1820,8 +1840,12 @@ void SignPackDialog::startSign(const QByteArray &bytes, bool fileIsBin, bool pac
     m_imageType = m_sideS->isChecked() ? 1 : 0;
     m_packAfter = packAfter;
     m_production = m_remote->isChecked();
-    m_chip = product.h573 ? QStringLiteral("h573") : QStringLiteral("h5f4");
-    m_profileName = QString::fromLatin1(m_production ? product.prodProfile : product.devProfile);
+    m_chip = QString::fromLatin1(product.chip);
+    // RD0047-GD 本地和远程都传这个档。脚本在本地签名时改用 DEV-CCU 私钥，并且不填充。
+    if (QLatin1String(product.name) == QLatin1String("RD0047-GD"))
+        m_profileName = QStringLiteral("RD0047-GD");
+    else
+        m_profileName = QString::fromLatin1(m_production ? product.prodProfile : product.devProfile);
 
     FwmpSignRequest request;
     request.chip = m_chip;

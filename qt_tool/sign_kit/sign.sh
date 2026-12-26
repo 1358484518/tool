@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Standalone MCUboot signer. Pass --chip h573 or --chip h5f4.
+# Standalone MCUboot signer. Pass --chip h573, --chip h5f4 or --chip h737.
 # h573: layout/h573, S 512 KB @ 0x0C044000, NS 1 MB @ 0x0C100000.
 # h5f4: layout/h5f4, S 512 KB @ 0x0C078000, NS 1024 KB @ 0x0C0F8000.
+# h737: layout/h737, NS only, size limit 960 KB. Profile RD0047-GD does not pad.
 # Uses a local venv (does not use the repo-root TF-M .venv).
 #
 # 三种签名模式：
@@ -39,7 +40,8 @@ usage() {
   --local           同 --dev（兼容旧写法）
   --remote          改为在内网签名服务上签名
   --prod            正式签名：强制远程并拒绝 --local（由 sign_prod.sh 调用）
-  --chip h573|h5f4  选择槽位布局和 config.h573 / config.h5f4
+  --chip h573|h5f4|h737  选择槽位布局和 config.h573 / config.h5f4 / config.h737
+                    RD0047-GD 使用 --chip h737，只有 NS，签完不填充
   --version X.Y.Z   本次镜像版本。不写则用配置文件里的版本
   --conf <路径>     使用指定的 remote.conf（默认 sign_kit/remote.conf）
 
@@ -122,7 +124,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --chip)
-            [[ $# -ge 2 ]] || die "--chip 需要 h573 或 h5f4"
+            [[ $# -ge 2 ]] || die "--chip 需要 h573、h5f4 或 h737"
             CHIP="$2"
             shift 2
             ;;
@@ -164,10 +166,21 @@ case "$(printf '%s' "$CHIP" | tr '[:upper:]' '[:lower:]')" in
         SLOT_S="S   512KB @ 0x0C078000"
         SLOT_NS="NS  1024KB @ 0x0C0F8000"
         ;;
+    h737)
+        CHIP="h737"
+        SLOT_S=""
+        SLOT_NS="NS  960KB limit"
+        ;;
     *)
-        die "请指定 --chip h573 或 --chip h5f4"
+        die "请指定 --chip h573、--chip h5f4 或 --chip h737"
         ;;
 esac
+if [[ "$CHIP" == "h737" && "$PROFILE" != "RD0047-GD" ]]; then
+    die "--chip h737 只用于配置档 RD0047-GD"
+fi
+if [[ "$PROFILE" == "RD0047-GD" && "$CHIP" != "h737" ]]; then
+    die "配置档 RD0047-GD 需要 --chip h737"
+fi
 # shellcheck disable=SC1090
 source "$KIT/config.$CHIP"
 
@@ -294,6 +307,12 @@ else
         [[ -n "$KEY_ID" ]] || die "配置档 '$PROFILE' 缺少 ${KIND^^} 侧的 key_id 映射
   请在 $CONF_FILE 中补上：${missing_hint}=<key_id>"
     fi
+    # RD0047-GD 本地签名仍用 DEV-CCU 私钥。远程签名才用服务器上的 RD0047-GD。
+    if [[ "$PROFILE" == "RD0047-GD" && "$KIND" == "ns" ]]; then
+        KEY_ID="DEV-CCU-NS"
+    elif [[ "$PROFILE" == "RD0047-GD" && "$KIND" == "s" ]]; then
+        KEY_ID="DEV-CCU-SPE"
+    fi
     PRIV_KEY="$KIT/keys/dev/${KEY_ID}.pem"
     [[ -f "$PRIV_KEY" ]] || PRIV_KEY="$KIT/keys/image_${KIND}_signing_private_key.pem"
     [[ -f "$PRIV_KEY" ]] || die "缺少 key_id '$KEY_ID' 的开发私钥
@@ -302,6 +321,9 @@ else
   正式私钥只在签名服务上；正式出包请用 ./sign_prod.sh。"
     echo "提示: 本地开发签名（key_id=$KEY_ID，不联网、不需要令牌）" >&2
     KEY_ARGS=(--key "$PRIV_KEY")
+fi
+if [[ "$PROFILE" == "RD0047-GD" && "$KIND" == "s" ]] || [[ "$CHIP" == "h737" && "$KIND" == "s" ]]; then
+    die "RD0047-GD 没有安全侧，请使用 ns"
 fi
 if [[ "$KIND" == "ns" ]]; then
     LAYOUT="$KIT/layout/$CHIP/signing_layout_ns.o"
@@ -414,8 +436,13 @@ ARGS=(
     --layout "$LAYOUT"
     --public-key-format "$PUB_FMT"
     --align "$MCUBOOT_ALIGN_VAL"
-    --pad
     --pad-header
+)
+# 其它档填充到槽位。RD0047-GD 不填充，layout 只提供 960 KB 上限。
+if [[ "$PROFILE" != "RD0047-GD" ]]; then
+    ARGS+=(--pad)
+fi
+ARGS+=(
     -H "$BL2_HEADER_SIZE"
     -s "$SEC_CNT"
     -L "$MCUBOOT_ENC_KEY_LEN"

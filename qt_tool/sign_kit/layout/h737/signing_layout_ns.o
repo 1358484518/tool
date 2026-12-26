@@ -1,0 +1,5 @@
+/* GD32H737 的 NS 布局。只有非安全侧。RD0047-GD 不填充，这里的大小只做上限检查。 */
+enum image_attributes {
+    /* NS 签名上限 960 KB */
+    RE_SIGN_BIN_SIZE = (0xF0000),
+};

@@ -112,7 +112,8 @@ protected:
 private:
     void retranslateUi();       // 按当前语言重写窗口文字
     void updateProfileText();   // 按产品和开发/远程显示将使用的签名配置
-    void loadStoredVersions();  // 从 config.h573 或 config.h5f4 读出当前版本，不写回
+    void loadStoredVersions();  // 从当前产品的 config 读出当前版本，不写回
+    void applySideForProduct(); // RD0047-GD 只有 NS，其它产品可以选 S 或 NS
     void updateButtons();       // 按是否正在签名，启用或停住输出按钮
     void chooseFile();          // 选择待签名或待打包的固件
     void fillOutputPaths();     // 按当前固件填默认输出路径
@@ -159,7 +160,7 @@ private:
     FwmpSigner *m_signer = nullptr;       // 调用 sign.bat 的签名模块
     QString m_file;                       // 当前选中的固件
     QString m_kit;                        // sign_kit 目录
-    QString m_chip;                       // h573 或 h5f4
+    QString m_chip;                       // h573、h5f4 或 h737
     QString m_profileName;                // 传给 sign.bat 的 profile
     QString m_signInput;                  // 交给签名模块的输入路径
     QString m_expectedSigned;             // 签名模块应写出的 _signed.bin

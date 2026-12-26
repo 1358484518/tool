@@ -1,9 +1,10 @@
 @echo off
 rem This file MUST use Windows CRLF line endings (LF-only breaks cmd.exe).
 echo === Starting signing process ===
-rem Standalone MCUboot signer. Pass --chip h573 or --chip h5f4.
+rem Standalone MCUboot signer. Pass --chip h573, --chip h5f4 or --chip h737.
 rem h573: layout\h573, S 512 KB @ 0x0C044000, NS 1 MB @ 0x0C100000.
 rem h5f4: layout\h5f4, S 512 KB @ 0x0C078000, NS 1024 KB @ 0x0C0F8000.
+rem h737: layout\h737, NS only, size limit 960 KB. Profile RD0047-GD does not pad.
 rem Three signing modes:
 rem   local  (default)        : sign with the development key in keys\dev\<key_id>.pem - no token, no network
 rem   remote (--remote)       : sign on the internal signing server; only public keys are kept locally
@@ -68,16 +69,23 @@ if not "%~1"=="" (
 :args_done
 if /I "%CHIP%"=="h573" goto :chip_ok
 if /I "%CHIP%"=="h5f4" goto :chip_ok
-echo ERROR: pass --chip h573 or --chip h5f4
+if /I "%CHIP%"=="h737" goto :chip_ok
+echo ERROR: pass --chip h573, --chip h5f4 or --chip h737
 exit /b 2
 :chip_ok
 if /I "%CHIP%"=="h5f4" goto :slot_h5f4
+if /I "%CHIP%"=="h737" goto :slot_h737
 set "SLOT_S=S   512KB @ 0x0C044000"
 set "SLOT_NS=NS  1024KB @ 0x0C100000"
 goto :slot_done
 :slot_h5f4
 set "SLOT_S=S   512KB @ 0x0C078000"
 set "SLOT_NS=NS  1024KB @ 0x0C0F8000"
+goto :slot_done
+:slot_h737
+rem GD32H737 只有 NS。960 KB 是签名上限，RD0047-GD 不把文件填到这个长度。
+set "SLOT_S="
+set "SLOT_NS=NS  960KB limit"
 :slot_done
 set "CONFIG_FILE=%KIT%\config.%CHIP%"
 call :load_config
@@ -102,6 +110,22 @@ for %%I in ("%IN_BIN%") do (
 )
 if "%IN_DIR:~-1%"=="\" set "IN_DIR=%IN_DIR:~0,-1%"
 
+if /I "%CHIP%"=="h737" if /I not "%PROFILE%"=="RD0047-GD" (
+    echo ERROR: --chip h737 is only for profile RD0047-GD
+    exit /b 2
+)
+if /I "%PROFILE%"=="RD0047-GD" if /I not "%CHIP%"=="h737" (
+    echo ERROR: profile RD0047-GD requires --chip h737
+    exit /b 2
+)
+if /I "%PROFILE%"=="RD0047-GD" if /I "%KIND%"=="s" (
+    echo ERROR: RD0047-GD has no secure side, use ns
+    exit /b 2
+)
+if /I "%CHIP%"=="h737" if /I "%KIND%"=="s" (
+    echo ERROR: h737 has no secure side, use ns
+    exit /b 2
+)
 if not "%KIND%"=="" goto :kind_ready
 echo %BASE%| findstr /I /C:"ns" >nul
 if not errorlevel 1 (
@@ -119,6 +143,14 @@ echo Or:  sign.bat s %BASE%
 exit /b 1
 
 :kind_ready
+if /I "%PROFILE%"=="RD0047-GD" if /I "%KIND%"=="s" (
+    echo ERROR: RD0047-GD has no secure side, use ns
+    exit /b 2
+)
+if /I "%CHIP%"=="h737" if /I "%KIND%"=="s" (
+    echo ERROR: h737 has no secure side, use ns
+    exit /b 2
+)
 rem Output directory: next to the input by default; OUT_DIR=kit writes into this sign_kit folder
 call :conf_get "OUT_DIR"
 if /I "%CONF_VAL%"=="kit" (
@@ -261,6 +293,9 @@ if not defined CONF_VAL (
     exit /b 1
 )
 set "KEY_ID=%CONF_VAL%"
+rem RD0047-GD 本地签名仍用 DEV-CCU 私钥。远程签名才用服务器上的 RD0047-GD。
+if /I "%PROFILE%"=="RD0047-GD" if /I "%KIND%"=="ns" set "KEY_ID=DEV-CCU-NS"
+if /I "%PROFILE%"=="RD0047-GD" if /I "%KIND%"=="s" set "KEY_ID=DEV-CCU-SPE"
 
 :local_key_ready
 rem Development keys are committed under keys\dev\; the old flat file name is kept as a fallback.
@@ -297,6 +332,10 @@ if /I "%KIND%"=="ns" (
     set "KIND_UP=S"
 )
 if defined VERSION_OVERRIDE set "VERSION=%VERSION_OVERRIDE%"
+
+rem 其它档填充到槽位。RD0047-GD 不填充，layout 只提供 960 KB 上限。
+set "PAD_ARGS=--pad --pad-header"
+if /I "%PROFILE%"=="RD0047-GD" set "PAD_ARGS=--pad-header"
 
 if not exist "%LAYOUT%" echo ERROR: missing signing file: %LAYOUT% & exit /b 1
 if not exist "%KIT%\scripts\wrapper.py" echo ERROR: missing signing file: %KIT%\scripts\wrapper.py & exit /b 1
@@ -351,8 +390,7 @@ set "PYTHONPATH=%KIT%;%PYTHONPATH%"
     --layout "%LAYOUT%" ^
     --public-key-format "%PUB_FMT%" ^
     --align "%MCUBOOT_ALIGN_VAL%" ^
-    --pad ^
-    --pad-header ^
+    %PAD_ARGS% ^
     -H "%BL2_HEADER_SIZE%" ^
     -s "%SEC_CNT%" ^
     -L "%MCUBOOT_ENC_KEY_LEN%" ^
@@ -391,7 +429,8 @@ echo   --dev           local signing with the development key keys\dev\^<key_id^
 echo   --local         same as --dev (kept for compatibility)
 echo   --remote        sign on the internal signing server instead
 echo   --prod          production signing: forces the server and refuses --local (see sign_prod.bat)
-echo   --chip h573^|h5f4  select the slot layout and config.h573 / config.h5f4
+echo   --chip h573^|h5f4^|h737  select the slot layout and config.h573 / config.h5f4 / config.h737
+echo   RD0047-GD uses --chip h737, NS only, and does not pad the signed file
 echo   --version X.Y.Z    image version for this file. Omit to use the config file
 echo   --conf PATH     use the given remote.conf
 echo.

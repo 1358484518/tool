@@ -7,11 +7,12 @@
 
 class QProcess;
 
-/** 签名工具里的一个产品。h573 为真时芯片参数是 h573，否则是 h5f4。 */
+/** 签名工具里的一个产品。chip 是传给 sign.bat 的 --chip。h573 为真表示压缩窗口里的 EVCC 产品。 */
 struct FwmpProduct
 {
     const char *name;
     bool h573;
+    const char *chip;
     const char *devProfile;
     const char *prodProfile;
 };
@@ -54,9 +55,9 @@ struct FwmpImageCheck
 int fwmpProductCount();                                  // 产品和「签名打包」用的是同一张表
 const FwmpProduct &fwmpProductAt(int index);             // 下标超出范围时回到第 0 项
 QString fwmpSignKit();                                   // sign.bat 所在目录，找不到返回空
-QString fwmpSignConfig(const QString &filePath, const QString &key);  // 读 config.h573 或 config.h5f4 的一行
+QString fwmpSignConfig(const QString &filePath, const QString &key);  // 读 config.h573、config.h5f4 或 config.h737 的一行
 bool fwmpSignVersionOk(const QString &version);          // 空字符串不算合法版本
-QString fwmpKeyPem(const QString &kit, const QString &profile, bool secure);  // 该档该侧的公钥 pem
+QString fwmpKeyPem(const QString &kit, const QString &profile, bool secure);  // 该档该侧的公钥 pem。RD0047-GD 用 keys/RD0047-GD.pem
 bool fwmpPemHash(const QString &pemPath, QByteArray *hash, QString *error);   // SPKI DER 的 SHA256
 QByteArray fwmpImageKeyHash(const QByteArray &image);    // TLV KEYHASH，没有则对公钥 TLV 做 SHA256
 FwmpSignMode fwmpImageSignMode(const QByteArray &imageHash, const QByteArray &devHash, const QByteArray &remoteHash);  // 对上哪一把公钥

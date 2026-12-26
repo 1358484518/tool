@@ -17,12 +17,13 @@ const quint16 kKeyHash = 0x01;
 const quint16 kPubKey = 0x02;
 
 const FwmpProduct kProducts[] = {
-    {"G0", true, "DEV-CCU", "G0-V2G"},
-    {"RAT", true, "DEV-CCU", "RAT-V2G"},
-    {"RD0047", true, "DEV-CCU", "RD0047-V2G"},
-    {"RD0050", true, "DEV-CCU", "RD0047-V2G"},
-    {"EAW", true, "DEV-CCU", "A0-V2G"},
-    {"SECC", false, "DEV-SECC", "SECC-AC-1"},
+    {"G0", true, "h573", "DEV-CCU", "G0-V2G"},
+    {"RAT", true, "h573", "DEV-CCU", "RAT-V2G"},
+    {"RD0047", true, "h573", "DEV-CCU", "RD0047-V2G"},
+    {"RD0050", true, "h573", "DEV-CCU", "RD0047-V2G"},
+    {"EAW", true, "h573", "DEV-CCU", "A0-V2G"},
+    {"SECC", false, "h5f4", "DEV-SECC", "SECC-AC-1"},
+    {"RD0047-GD", false, "h737", "DEV-CCU", "RD0047-GD"},
 };
 
 /** 从偏移读一个小端 16 位整数。越界返回 false。 */
@@ -167,6 +168,9 @@ bool fwmpSignVersionOk(const QString &version)
 
 QString fwmpKeyPem(const QString &kit, const QString &profile, bool secure)
 {
+    // RD0047-GD 远程签名只有一把公钥，文件名不带 SPE 或 NS。
+    if (profile == QLatin1String("RD0047-GD"))
+        return QDir(kit).filePath(QStringLiteral("keys/RD0047-GD.pem"));
     const QString id = profile + QLatin1Char('-') + (secure ? QStringLiteral("SPE") : QStringLiteral("NS"));
     return QDir(kit).filePath(QStringLiteral("keys/") + id + QStringLiteral(".pem"));
 }
