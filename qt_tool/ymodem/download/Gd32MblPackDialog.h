@@ -10,11 +10,12 @@ class QLineEdit;
 class QPlainTextEdit;
 class QProcess;
 class QPushButton;
+class QRadioButton;
 
 /**
  * GD32H737 MBL 封装窗口。选未封装 boot.bin、输出目录和文件名，
  * 调用 sign_kit/pack_secimage.py 生成 AN120 的封装文件和三份配套公钥文件。
- * 不走 sign.bat，也不改装 MCUBoot 签名文件。
+ * 开发签名用 DEV-CCU-NS，远程签名用 RD0047-GD。不走 sign.bat，也不改装 MCUBoot 签名文件。
  */
 class Gd32MblPackDialog : public QDialog
 {
@@ -47,6 +48,7 @@ private:
     QString packPython(const QString &kit) const;  // 找能跑封装脚本的 Python
     QString outputName() const;    // 用户填的文件名，空则用 SecImage.bin
     bool confirmOverwrite(const QStringList &paths);  // 目标已存在时问是否覆盖
+    bool askDevPassword(QString *password);  // 开发封装前要口令。取消或空则失败
 
     QLabel *m_bootLabel = nullptr;
     QLineEdit *m_boot = nullptr;          // 未封装 MBL boot.bin
@@ -56,6 +58,8 @@ private:
     QPushButton *m_dirBrowse = nullptr;
     QLabel *m_nameLabel = nullptr;
     QLineEdit *m_fileName = nullptr;      // 封装主文件名
+    QRadioButton *m_dev = nullptr;        // 开发签名，本地 DEV-CCU-NS
+    QRadioButton *m_remote = nullptr;     // 远程签名，RD0047-GD
     QPushButton *m_create = nullptr;      // 开始封装
     QPlainTextEdit *m_log = nullptr;      // 脚本输出
     QLabel *m_status = nullptr;           // 成功或失败

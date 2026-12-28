@@ -52,10 +52,11 @@ sign.bat --profile DEV-CCU tfm_ns.bin           :: 首次运行会自动创建 .
 `pack_secimage.py` 把未封装的 MBL `boot.bin` 做成 AN120 文件。这不是 MCUBoot 签名，不要调用 `sign.bat`。
 
 ```bat
-python pack_secimage.py boot.bin --out-dir . --out-name SecImage.bin
+python pack_secimage.py boot.bin --dev --password <密码> --out-dir . --out-name SecImage.bin
+python pack_secimage.py boot.bin --prod --out-dir . --out-name SecImage.bin
 ```
 
-远程签名 `key_id` 是 `RD0047-GD`。同一输出目录还会写出 `imagePublicKey.bin`、`imagePublicKeyMDT.bin`、`imagePublicKeyMD.bin`。不要封装 `jump_boot.bin`。Qt 工具「GD32H737MBL创建」调用这个脚本。
+`--dev` 用 `keys/dev/DEV-CCU-NS.pem` 本地签名，公钥是 `keys/DEV-CCU-NS.pem`，并且必须带 `--password`。`--prod` 远程签名，`key_id` 是 `RD0047-GD`。不传这两个参数时按 `--prod`。同一输出目录还会写出 `imagePublicKey.bin`、`imagePublicKeyMDT.bin`、`imagePublicKeyMD.bin`。不要封装 `jump_boot.bin`。Qt 工具「GD32H737MBL创建」调用这个脚本。
 
 ## 签名模式：本地开发签名（默认） / 正式远程签名
 

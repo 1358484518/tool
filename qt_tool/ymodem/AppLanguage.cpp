@@ -174,6 +174,8 @@ public:
             {"Cannot find Python to run pack_secimage.py.", "找不到用来运行 pack_secimage.py 的 Python。"},
             {"These files already exist. Overwrite?\n%1", "这些文件已经存在，要覆盖吗？\n%1"},
             {"MBL pack failed, exit code %1", "MBL 封装失败，退出码 %1"},
+            {"Development pack password:", "开发打包密码:"},
+            {"Development pack password is required.", "开发打包需要输入密码。"},
             {"Sign, pack and compress", "签名打包压缩"},
             {"Firmware (*.bin *.fwmp);;All files (*)", "固件 (*.bin *.fwmp);;所有文件 (*)"},
             {"Output signed files", "输出签名文件"},

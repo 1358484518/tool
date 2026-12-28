@@ -8,13 +8,16 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QButtonGroup>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextCursor>
@@ -93,6 +96,18 @@ Gd32MblPackDialog::Gd32MblPackDialog(QWidget *parent)
     nameRow->addWidget(m_fileName, 1);
     layout->addLayout(nameRow);
 
+    auto *modeRow = new QHBoxLayout();
+    m_dev = new QRadioButton(this);
+    m_remote = new QRadioButton(this);
+    auto *modeGroup = new QButtonGroup(this);
+    modeGroup->addButton(m_dev);
+    modeGroup->addButton(m_remote);
+    m_remote->setChecked(true);  // 默认远程正式签名
+    modeRow->addWidget(m_dev);
+    modeRow->addWidget(m_remote);
+    modeRow->addStretch();
+    layout->addLayout(modeRow);
+
     m_create = new QPushButton(this);
     layout->addWidget(m_create, 0, Qt::AlignLeft);
 
@@ -111,6 +126,8 @@ Gd32MblPackDialog::Gd32MblPackDialog(QWidget *parent)
     connect(m_boot, &QLineEdit::editingFinished, this, &Gd32MblPackDialog::saveSettings);
     connect(m_directory, &QLineEdit::editingFinished, this, &Gd32MblPackDialog::saveSettings);
     connect(m_fileName, &QLineEdit::editingFinished, this, &Gd32MblPackDialog::saveSettings);
+    connect(m_dev, &QRadioButton::toggled, this, &Gd32MblPackDialog::saveSettings);
+    connect(m_remote, &QRadioButton::toggled, this, &Gd32MblPackDialog::saveSettings);
 
     loadSettings();
     retranslateUi();
@@ -154,6 +171,8 @@ void Gd32MblPackDialog::retranslateUi()
     m_dirLabel->setText(tr("Output directory:"));
     m_dirBrowse->setText(tr("Select path"));
     m_nameLabel->setText(tr("File name:"));
+    m_dev->setText(tr("Development sign"));
+    m_remote->setText(tr("Remote sign"));
     m_create->setText(tr("Create GD32H737 MBL"));
 }
 
@@ -164,9 +183,12 @@ void Gd32MblPackDialog::loadSettings()
     m_boot->setText(settings.value(QStringLiteral("gd32MblBoot")).toString());
     m_directory->setText(settings.value(QStringLiteral("gd32MblOutDir")).toString());
     m_fileName->setText(settings.value(QStringLiteral("gd32MblOutName")).toString());
+    const bool remote = settings.value(QStringLiteral("gd32MblRemote"), true).toBool();
     settings.endGroup();
     if (m_fileName->text().trimmed().isEmpty())
         m_fileName->setText(QStringLiteral("SecImage.bin"));
+    m_remote->setChecked(remote);
+    m_dev->setChecked(!remote);
 }
 
 void Gd32MblPackDialog::saveSettings() const
@@ -176,6 +198,7 @@ void Gd32MblPackDialog::saveSettings() const
     settings.setValue(QStringLiteral("gd32MblBoot"), m_boot->text().trimmed());
     settings.setValue(QStringLiteral("gd32MblOutDir"), m_directory->text().trimmed());
     settings.setValue(QStringLiteral("gd32MblOutName"), m_fileName->text().trimmed());
+    settings.setValue(QStringLiteral("gd32MblRemote"), m_remote->isChecked());
     settings.endGroup();
 }
 
@@ -185,6 +208,8 @@ void Gd32MblPackDialog::updateButtons()
     m_create->setEnabled(enabled);
     m_bootBrowse->setEnabled(enabled);
     m_dirBrowse->setEnabled(enabled);
+    m_dev->setEnabled(enabled);
+    m_remote->setEnabled(enabled);
 }
 
 void Gd32MblPackDialog::chooseBoot()
@@ -240,6 +265,18 @@ QString Gd32MblPackDialog::packPython(const QString &kit) const
     return QString();
 }
 
+bool Gd32MblPackDialog::askDevPassword(QString *password)
+{
+    bool ok = false;
+    const QString typed = QInputDialog::getText(
+        this, tr("Create GD32H737 MBL"), tr("Development pack password:"),
+        QLineEdit::Password, QString(), &ok);
+    if (!ok)
+        return false;
+    *password = typed;
+    return true;
+}
+
 bool Gd32MblPackDialog::confirmOverwrite(const QStringList &paths)
 {
     QStringList existing;
@@ -281,6 +318,15 @@ void Gd32MblPackDialog::startPack()
         return;
     }
 
+    QString devPassword;
+    if (m_dev->isChecked()) {
+        // 开发封装先核对口令。取消或空都不继续，口令不写进日志
+        if (!askDevPassword(&devPassword) || devPassword.isEmpty()) {
+            fail(tr("Development pack password is required."));
+            return;
+        }
+    }
+
     const QString kit = fwmpSignKit();
     const QString script = QDir(kit).filePath(QStringLiteral("pack_secimage.py"));
     if (kit.isEmpty() || !QFileInfo::exists(script)) {
@@ -314,10 +360,19 @@ void Gd32MblPackDialog::startPack()
          << QStringLiteral("--sign-kit")
          << QDir::toNativeSeparators(kit)
          << QStringLiteral("--key-id")
-         << QStringLiteral("RD0047-GD");
+         << QStringLiteral("RD0047-GD")
+         << (m_dev->isChecked() ? QStringLiteral("--dev") : QStringLiteral("--prod"));
+    if (m_dev->isChecked()) {
+        args << QStringLiteral("--password") << devPassword;
+    }
+
+    QStringList shown = args;
+    const int passwordAt = shown.indexOf(QStringLiteral("--password"));
+    if (passwordAt >= 0 && passwordAt + 1 < shown.size())
+        shown[passwordAt + 1] = QStringLiteral("******");  // 日志里不写开发口令
 
     log(tr("Sign kit: %1").arg(QDir::toNativeSeparators(kit)) + QLatin1Char('\n'));
-    log(QDir::toNativeSeparators(python) + QLatin1Char(' ') + args.join(QLatin1Char(' ')) + QLatin1Char('\n'));
+    log(QDir::toNativeSeparators(python) + QLatin1Char(' ') + shown.join(QLatin1Char(' ')) + QLatin1Char('\n'));
 
     m_process = new QProcess(this);
     m_process->setWorkingDirectory(kit);

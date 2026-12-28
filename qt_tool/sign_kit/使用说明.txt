@@ -79,13 +79,18 @@
   GD32H737 MBL 封装（不是 MCUBoot 签名）：
     不要把 boot.bin 交给 sign.bat，也不要从 *_signed.bin 拆签名再改装。
     用 pack_secimage.py。它组 AN120 的 System Setting 和 32 字节 Header，
-    对 Header + 原始 boot.bin 做 SHA-256，再把这 32 字节摘要交给远程签名。
-    服务器 key_id 是 RD0047-GD。本机公钥是 keys\RD0047-GD.pem。
-    正式封装必须走远程签名，不要用 DEV-CCU-NS 签正式 MBL。
-    命令：
-      python pack_secimage.py <boot.bin> --out-dir <输出目录> --out-name <文件名>
+    对 Header + 原始 boot.bin 做 SHA-256，再签这 32 字节摘要。
+    开发封装：
+      python pack_secimage.py <boot.bin> --dev --password <密码> --out-dir <输出目录> --out-name <文件名>
+      本地私钥 keys\dev\DEV-CCU-NS.pem，公钥 keys\DEV-CCU-NS.pem。不联网，不需要令牌。
+      开发封装还要带 --password。密码不对就退出。密码不写进日志，也不写进 ini。
+    正式封装：
+      python pack_secimage.py <boot.bin> --prod --out-dir <输出目录> --out-name <文件名>
+      远程签名，服务器 key_id 是 RD0047-GD，本机公钥是 keys\RD0047-GD.pem。
+    不传 --dev / --prod 时按正式远程签名。不要用 DEV-CCU-NS 签正式 MBL。
     不传 --out-name 时，主文件名是 SecImage.bin。
     同一输出目录还会写出 imagePublicKey.bin、imagePublicKeyMDT.bin、imagePublicKeyMD.bin。
+    这三份跟这次签名用的公钥一致。
     不要封装 jump_boot.bin。令牌仍用 TFM_SIGN_TOKEN 或用户目录下的 .tfm_sign_token，不要写进 ini。
     Qt 工具下载页「GD32H737MBL创建」调用的就是这个脚本。
 

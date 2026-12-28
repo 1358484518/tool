@@ -66,7 +66,7 @@ H5F4 回归后，发现结果报 OPEN 就记为打开。H573 仍要读到生命�
 
 RD0047-GD 是 GD32H737，只有非安全侧，没有安全侧。签名打包选中它以后只能签 NS，选 S 会提示没有安全侧。命令是 `sign.bat --chip h737 --dev --profile RD0047-GD` 或 `sign.bat --chip h737 --prod --profile RD0047-GD`。配置是 `config.h737`，从 H573 抄过来，NS 默认版本 `0.0.0`。布局只有 `layout\h737\signing_layout_ns.o`，上限 960KB，也就是 983040 字节。签完不填充，输出不会补到 960KB；签名后的镜像超过这个上限会失败。本地签名仍用 `keys\dev\DEV-CCU-NS.pem`，核对公钥用 `keys\DEV-CCU-NS.pem`。远程签名的 `key_id` 是 `RD0047-GD`，本机公钥是 `keys\RD0047-GD.pem`，文件名不带 SPE 或 NS。签名打包压缩没有这一项。
 
-「GD32H737MBL创建」紧挨在「签名打包」后面。它给 GD32H737 的 MBL 做 AN120 封装，产物不是 MCUBoot 签名文件，也不走 `sign.bat`。窗口里选未封装的 `boot.bin`、输出目录和输出文件名。文件名空着时用 `SecImage.bin`。点创建后调用当前这份 `sign_kit\pack_secimage.py`，远程签名 `key_id` 是 `RD0047-GD`。主文件按你填的名字写出；`imagePublicKey.bin`、`imagePublicKeyMDT.bin`、`imagePublicKeyMD.bin` 一起写到同一个输出目录。`jump_boot.bin`、开头已经是 MCUBoot 魔数的文件会直接拒绝。命令和脚本输出写进这个窗口的日志。下载进行时，创建按钮停住。原文件不改。封装需要内网和签名令牌，令牌不写进程序。
+「GD32H737MBL创建」紧挨在「签名打包」后面。它给 GD32H737 的 MBL 做 AN120 封装，产物不是 MCUBoot 签名文件，也不走 `sign.bat`。窗口里选未封装的 `boot.bin`、输出目录和输出文件名。文件名空着时用 `SecImage.bin`。再选开发签名或远程签名，默认远程签名。点创建后调用当前这份 `sign_kit\pack_secimage.py`。开发签名带 `--dev`，本地用 `keys\dev\DEV-CCU-NS.pem`，核对公钥用 `keys\DEV-CCU-NS.pem`，不联网。开发封装要先输入密码，密码不对或取消就不打包。远程签名带 `--prod`，`key_id` 是 `RD0047-GD`，本机公钥是 `keys\RD0047-GD.pem`。主文件按你填的名字写出；`imagePublicKey.bin`、`imagePublicKeyMDT.bin`、`imagePublicKeyMD.bin` 一起写到同一个输出目录，内容跟这次签名用的公钥一致。`jump_boot.bin`、开头已经是 MCUBoot 魔数的文件会直接拒绝。命令和脚本输出写进这个窗口的日志。下载进行时，创建按钮停住。原文件不改。远程封装需要内网和签名令牌，令牌不写进程序。开发封装不能当正式包。
 
 程序先找 exe 旁边的 `sign_kit`，再找和 `ACSF` 同级的目录，最后用 `qt_tool\sign_kit`。
 

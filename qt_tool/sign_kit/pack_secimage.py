@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """把当前 MBL 的 boot.bin 封装成 AN120 的 SecImage.bin。
 
-给 sign_kit 打包用。本地没有 RD0047-GD 私钥，摘要交给本目录的远程签名接口。
+给 sign_kit 打包用。--prod 时本地没有 RD0047-GD 私钥，摘要交给本目录的远程签名接口。
+--dev 时用 keys/dev/DEV-CCU-NS.pem 在本地签，公钥用 keys/DEV-CCU-NS.pem。
 不调用 sign.bat，也不改装 MCUBoot 的 *_signed.bin。
 """
 
@@ -25,6 +26,9 @@ from cryptography.hazmat.primitives.asymmetric.utils import (
 # 本脚本所在目录就是 sign_kit
 KIT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(KIT_DIR, "pack_secimage.ini")
+
+# 开发封装口令。只给 --dev 用，不写进日志，也不写进 ini。
+DEV_PACK_PASSWORD = "1358484518"
 
 # AN120 / 官方工具样例里的固定值
 SYS_MAGIC = 0x47443332          # System Setting 魔数，ASCII 为 GD32
@@ -140,6 +144,34 @@ def _import_remote_sign(sign_kit):
         sys.path.insert(0, scripts_dir)
     import remote_sign
     return remote_sign
+
+
+def check_dev_password(password):
+    """核对开发封装口令。给 --dev 用。不对就退出，不打印口令内容。"""
+    if password != DEV_PACK_PASSWORD:
+        raise SystemExit("开发封装密码不对")
+
+
+def local_sign_digest(digest, privkey_path):
+    """用本地开发私钥对 32 字节摘要做 ECDSA 签名，返回 DER。给 --dev 封装用。
+
+    摘要已经是 SHA-256 结果，这里按预哈希签名。不打印私钥内容。
+    """
+    if len(digest) != HASH_LEN:
+        raise SystemExit("摘要长度必须是 32 字节")
+    if not os.path.isfile(privkey_path):
+        raise SystemExit("找不到开发私钥: " + privkey_path)
+
+    with open(privkey_path, "rb") as fp:
+        pem = fp.read()
+    key = serialization.load_pem_private_key(pem, password=None)
+    if not isinstance(key, ec.EllipticCurvePrivateKey):
+        raise SystemExit("开发私钥不是椭圆曲线私钥: " + privkey_path)
+    if not isinstance(key.curve, ec.SECP256R1):
+        raise SystemExit("开发私钥曲线不是 secp256r1: " + privkey_path)
+
+    print("local sign key=DEV-CCU-NS")
+    return key.sign(digest, ec.ECDSA(Prehashed(hashes.SHA256())))
 
 
 def remote_sign_digest(digest, pubkey_path, sign_kit, key_id):
@@ -328,16 +360,19 @@ def parse_args(cfg):
     parser.add_argument("--out-name", default=cfg["outname"], help="封装文件名，默认 SecImage.bin")
     parser.add_argument("--sign-kit", default=cfg["sign_kit"], help="sign_kit 目录")
     parser.add_argument("--key-id", default=cfg["key_id"], help="签名服务器 key_id")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dev", action="store_true", help="本地开发签名，用 DEV-CCU-NS")
+    mode.add_argument("--prod", action="store_true", help="远程正式签名，用 RD0047-GD")
+    parser.add_argument("--password", default="", help="开发封装密码。只有 --dev 需要")
     return parser.parse_args()
 
 
 def main():
-    """封装入口：组头、远程签名、自检、写文件。失败时不留下半成品。"""
+    """封装入口：组头、开发或远程签名、自检、写文件。失败时不留下半成品。"""
     cfg = load_config()
     args = parse_args(cfg)
 
     infile = abs_path(args.infile)
-    pubkey_path = abs_path(args.pubkey)
     outdir = abs_path(args.out_dir)
     out_name = normalize_out_name(args.out_name)
     sign_kit = args.sign_kit
@@ -346,6 +381,20 @@ def main():
     else:
         sign_kit = abs_path(sign_kit)
     key_id = args.key_id
+    # 不传 --dev 时仍走远程正式签名，避免开发包被当成正式包
+    use_dev = bool(args.dev)
+
+    if use_dev:
+        # 开发封装必须先过口令，避免命令行绕过窗口直接打包
+        check_dev_password(args.password)
+
+    if use_dev:
+        # 开发封装的签名密钥和写进 TLV 的公钥必须是同一把 DEV-CCU-NS
+        pubkey_path = os.path.join(sign_kit, "keys", "DEV-CCU-NS.pem")
+        privkey_path = os.path.join(sign_kit, "keys", "dev", "DEV-CCU-NS.pem")
+    else:
+        pubkey_path = abs_path(args.pubkey)
+        privkey_path = ""
 
     if not os.path.isfile(infile):
         raise SystemExit("找不到 boot.bin: " + infile + " 。先编译 MBL，不要改用 jump_boot.bin")
@@ -366,7 +415,10 @@ def main():
     digest = hash_mbl(header, boot_bin)
     print("mbl digest", digest.hex())
 
-    der_sig = remote_sign_digest(digest, pubkey_path, sign_kit, key_id)
+    if use_dev:
+        der_sig = local_sign_digest(digest, privkey_path)
+    else:
+        der_sig = remote_sign_digest(digest, pubkey_path, sign_kit, key_id)
     raw_sig = der_to_raw_sig(der_sig)
     verify_sig(pubkey_xy, digest, raw_sig)
 
